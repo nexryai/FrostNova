@@ -242,9 +242,11 @@ pub fn open(app: &gtk::Application, requested: Option<&Path>) {
     context_menu(
         &browser.views,
         &[
-            ("New Folder", "win.new-folder"),
-            ("Paste", "win.paste"),
-            ("Reload Folder", "win.reload"),
+            &[
+                ("New Folder", "win.new-folder", "folder-new-symbolic"),
+                ("Paste", "win.paste", "edit-paste-symbolic"),
+            ],
+            &[("Reload Folder", "win.reload", "view-refresh-symbolic")],
         ],
         move |widget, x, y| {
             let Some(browser) = weak.upgrade() else {
@@ -907,15 +909,13 @@ fn control_held(controller: &impl IsA<gtk::EventController>, drag: Option<&gdk::
         })
 }
 
+type MenuSection = &'static [(&'static str, &'static str, &'static str)];
+
 fn context_menu(
     widget: &impl IsA<gtk::Widget>,
-    actions: &[(&str, &str)],
+    sections: &'static [MenuSection],
     prepare: impl Fn(&gtk::Widget, f64, f64) -> bool + 'static,
 ) {
-    let model = gio::Menu::new();
-    for (label, action) in actions {
-        model.append(Some(label), Some(action));
-    }
     let click = gtk::GestureClick::new();
     click.set_button(gdk::BUTTON_SECONDARY);
     click.connect_pressed(move |gesture, _, x, y| {
@@ -926,13 +926,48 @@ fn context_menu(
             return;
         }
         gesture.set_state(gtk::EventSequenceState::Claimed);
-        let menu = gtk::PopoverMenu::from_model(Some(&model));
+        let menu = gtk::Popover::builder()
+            .has_arrow(false)
+            .position(gtk::PositionType::Right)
+            .valign(gtk::Align::Start)
+            .build();
         menu.add_css_class("finder-context-menu");
+        let items = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        for (index, section) in sections.iter().enumerate() {
+            if index > 0 {
+                items.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+            }
+            for (label, action, icon) in *section {
+                let item = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+                item.append(&gtk::Image::from_icon_name(icon));
+                item.append(&gtk::Label::new(Some(label)));
+                let button = gtk::Button::builder()
+                    .action_name(*action)
+                    .child(&item)
+                    .build();
+                let weak = menu.downgrade();
+                button.connect_clicked(move |_| {
+                    if let Some(menu) = weak.upgrade() {
+                        menu.popdown();
+                    }
+                });
+                items.append(&button);
+            }
+        }
+        menu.set_child(Some(&items));
         menu.set_parent(&widget);
+        menu.set_offset(16, 18);
         menu.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
-        menu.connect_closed(|menu| {
+        let had_tooltip = widget.has_tooltip();
+        widget.set_has_tooltip(false);
+        menu.connect_closed(move |menu| {
             let menu = menu.clone();
-            glib::idle_add_local_once(move || menu.unparent());
+            glib::idle_add_local_once(move || {
+                if had_tooltip && let Some(parent) = menu.parent() {
+                    parent.set_has_tooltip(true);
+                }
+                menu.unparent();
+            });
         });
         menu.popup();
     });
@@ -1024,11 +1059,13 @@ fn factory(grid: bool, browser: &DragBrowser) -> gtk::SignalListItemFactory {
         context_menu(
             &row,
             &[
-                ("Open", "win.open-item"),
-                ("Cut", "win.cut"),
-                ("Copy", "win.copy"),
-                ("Rename", "win.rename"),
-                ("Move to Trash", "win.trash"),
+                &[("Open", "win.open-item", "document-open-symbolic")],
+                &[
+                    ("Cut", "win.cut", "edit-cut-symbolic"),
+                    ("Copy", "win.copy", "edit-copy-symbolic"),
+                    ("Rename", "win.rename", "document-edit-symbolic"),
+                ],
+                &[("Move to Trash", "win.trash", "user-trash-symbolic")],
             ],
             move |_, _, _| {
                 let Some(browser) = owner.borrow().upgrade() else {
