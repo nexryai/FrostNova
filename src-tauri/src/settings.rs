@@ -19,15 +19,28 @@ pub enum View {
     List,
 }
 
-pub const MIN_OPACITY: f64 = 0.3;
+/// The color of folder icons, the selection and other highlights.
+#[derive(Clone, Copy, Serialize, Deserialize, Default, PartialEq, Debug)]
+#[serde(rename_all = "lowercase")]
+pub enum Accent {
+    #[default]
+    Sky,
+    Blue,
+    Violet,
+    Pink,
+    Rose,
+    Orange,
+    Amber,
+    Green,
+    Teal,
+    Slate,
+}
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
-    /// The opacity of the window background. Compositors such as SwayFX,
-    /// Hyprland and MangoWM can blur what shows through.
-    pub opacity: f64,
     pub theme: Theme,
+    pub accent: Accent,
     pub show_hidden: bool,
     pub view: View,
 }
@@ -35,22 +48,11 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            opacity: 1.0,
             theme: Theme::System,
+            accent: Accent::Sky,
             show_hidden: false,
             view: View::Grid,
         }
-    }
-}
-
-impl Settings {
-    fn sanitized(mut self) -> Self {
-        self.opacity = if self.opacity.is_finite() {
-            self.opacity.clamp(MIN_OPACITY, 1.0)
-        } else {
-            1.0
-        };
-        self
     }
 }
 
@@ -64,15 +66,13 @@ pub async fn load_settings() -> Result<Settings, String> {
         Ok(path()
             .and_then(|path| fs::read(path).ok())
             .and_then(|data| serde_json::from_slice::<Settings>(&data).ok())
-            .unwrap_or_default()
-            .sanitized())
+            .unwrap_or_default())
     })
     .await
 }
 
 #[tauri::command]
 pub async fn save_settings(settings: Settings) -> Result<Settings, String> {
-    let settings = settings.sanitized();
     let saved = settings.clone();
     blocking(move || {
         let path = path().ok_or("The configuration folder is unavailable")?;
@@ -93,12 +93,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn fills_missing_and_invalid_values() {
-        let settings: Settings = serde_json::from_str(r#"{"opacity": 0.01}"#).unwrap();
-        assert_eq!(settings.sanitized().opacity, MIN_OPACITY);
-        let settings: Settings = serde_json::from_str(r#"{"theme": "dark"}"#).unwrap();
-        assert_eq!(settings.theme, Theme::Dark);
-        assert_eq!(settings.opacity, 1.0);
-        assert!(serde_json::from_str::<Settings>(r#"{"theme": "neon"}"#).is_err());
+    fn fills_missing_values() {
+        let settings: Settings = serde_json::from_str(r#"{"accent": "rose"}"#).unwrap();
+        assert_eq!(settings.accent, Accent::Rose);
+        assert_eq!(settings.theme, Theme::System);
+        // Settings from earlier versions still load.
+        let settings: Settings = serde_json::from_str(r#"{"opacity": 0.6}"#).unwrap();
+        assert_eq!(settings, Settings::default());
+        assert!(serde_json::from_str::<Settings>(r#"{"accent": "neon"}"#).is_err());
     }
 }

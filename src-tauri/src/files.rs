@@ -269,6 +269,28 @@ pub async fn trash_entry(path: String) -> Result<(), String> {
     blocking(move || trash::delete(&path).map_err(|error| error.to_string())).await
 }
 
+/// Deletes an item without moving it to the Trash.
+///
+/// Folders are removed with their contents. Symbolic links are removed
+/// themselves and never followed.
+#[tauri::command]
+pub async fn delete_entry(path: String) -> Result<(), String> {
+    blocking(move || {
+        let path = PathBuf::from(path);
+        if !path.is_absolute() || path.parent().is_none() || path == home() {
+            return Err("This item cannot be deleted".to_owned());
+        }
+        let metadata = fs::symlink_metadata(&path).map_err(|error| error.to_string())?;
+        if metadata.is_dir() {
+            fs::remove_dir_all(&path)
+        } else {
+            fs::remove_file(&path)
+        }
+        .map_err(|error| error.to_string())
+    })
+    .await
+}
+
 /// Copies or moves items into `directory`, and returns one message per failure.
 ///
 /// Drops skip items that are already in the destination folder, which lets
@@ -352,6 +374,26 @@ mod tests {
             assert!(valid_name(name).is_err(), "{name:?}");
         }
         assert!(valid_name("report.txt").is_ok());
+    }
+
+    #[test]
+    fn deletes_without_following_links() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = root.path().join("outside");
+        fs::create_dir(&outside).unwrap();
+        fs::write(outside.join("keep.txt"), b"keep").unwrap();
+        let folder = root.path().join("folder");
+        fs::create_dir(&folder).unwrap();
+        std::os::unix::fs::symlink(&outside, folder.join("link")).unwrap();
+        let run = |path: &Path| {
+            tauri::async_runtime::block_on(delete_entry(path.to_string_lossy().into_owned()))
+        };
+
+        run(&folder).unwrap();
+        assert!(!folder.exists());
+        assert!(outside.join("keep.txt").exists());
+        assert!(run(Path::new("/")).is_err());
+        assert!(run(Path::new("relative")).is_err());
     }
 
     #[test]

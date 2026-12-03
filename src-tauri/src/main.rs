@@ -1,9 +1,11 @@
+mod apps;
 mod archive;
 mod archive_name;
 mod files;
 mod launcher;
 mod sandbox;
 mod settings;
+mod text;
 mod transfer;
 mod unpack;
 
@@ -111,9 +113,14 @@ fn main() -> ExitCode {
             files::create_folder,
             files::rename_entry,
             files::trash_entry,
+            files::delete_entry,
             files::transfer_entries,
             files::extract_archive,
             files::open_external,
+            apps::applications_for,
+            apps::open_with,
+            text::read_text,
+            text::write_text,
             settings::load_settings,
             settings::save_settings,
         ])
@@ -124,7 +131,6 @@ fn main() -> ExitCode {
                     .inner_size(1000.0, 650.0)
                     .min_inner_size(480.0, 320.0)
                     .decorations(false)
-                    .transparent(true)
                     .on_navigation(allowed)
                     .build()?;
             window.with_webview(allow_local_media)?;
