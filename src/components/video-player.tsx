@@ -12,8 +12,11 @@ interface VideoPlayerProps {
     onError?: () => void;
 }
 
+const AMBIENT_INTERVAL_MS = 500;
+
 const VideoPlayer = forwardRef<HTMLMediaElement, VideoPlayerProps>(({ src, onError }, ref) => {
     const videoRef = useRef<HTMLVideoElement>(null);
+    const ambientRef = useRef<HTMLCanvasElement>(null);
     const containerRef = useRef<HTMLDivElement>(null);
     const controlsTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -29,6 +32,33 @@ const VideoPlayer = forwardRef<HTMLMediaElement, VideoPlayerProps>(({ src, onErr
     const [isFullWidth, setIsFullWidth] = useState(false);
 
     useImperativeHandle<HTMLMediaElement | null, HTMLMediaElement | null>(ref, () => videoRef.current, []);
+
+    useEffect(() => {
+        const video = videoRef.current;
+        const canvas = ambientRef.current;
+        const context = canvas?.getContext("2d", { alpha: false });
+        if (!video || !canvas || !context) return;
+
+        let lastTime = -1;
+        const sample = () => {
+            if (document.hidden || video.seeking || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || video.currentTime === lastTime) return;
+            // Blend successive samples so a cut doesn't flash across the whole background.
+            context.globalAlpha = lastTime < 0 ? 1 : 0.7;
+            context.drawImage(video, 0, 0, canvas.width, canvas.height);
+            lastTime = video.currentTime;
+        };
+        const reset = () => {
+            context.clearRect(0, 0, canvas.width, canvas.height);
+            lastTime = -1;
+        };
+        video.addEventListener("emptied", reset);
+        const timer = window.setInterval(sample, AMBIENT_INTERVAL_MS);
+        sample();
+        return () => {
+            window.clearInterval(timer);
+            video.removeEventListener("emptied", reset);
+        };
+    }, []);
 
     useEffect(() => {
         const video = videoRef.current;
@@ -191,8 +221,7 @@ const VideoPlayer = forwardRef<HTMLMediaElement, VideoPlayerProps>(({ src, onErr
 
     return (
         <div ref={containerRef} className="group relative mx-auto aspect-video h-full max-w-full overflow-hidden bg-black pb-8" onMouseMove={handleMouseMove} onMouseLeave={handleMouseLeave}>
-            {/* Keep the ambient light independent of decoded frames so playback never waits on a canvas copy. */}
-            <div aria-hidden="true" className="pointer-events-none fixed inset-0 bg-radial from-slate-800 via-slate-950 to-black" />
+            <canvas aria-hidden="true" ref={ambientRef} width={4} height={3} className="pointer-events-none fixed inset-0 h-full w-full opacity-40" />
 
             <div className="relative z-10 flex h-full w-full items-center justify-center">
                 <video ref={videoRef} src={src} autoPlay playsInline className={`max-h-full max-w-full cursor-pointer object-contain ${!isFullWidth ? "rounded-lg" : ""}`} onClick={togglePlay} onError={onError} />
