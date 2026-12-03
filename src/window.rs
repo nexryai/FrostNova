@@ -67,6 +67,7 @@ pub fn open(app: &gtk::Application, requested: Option<&Path>) {
     let window = gtk::ApplicationWindow::builder()
         .application(app)
         .title("sway-finder")
+        .decorated(false)
         .default_width(1000)
         .default_height(650)
         .build();
@@ -116,7 +117,7 @@ pub fn open(app: &gtk::Application, requested: Option<&Path>) {
     header.pack_end(&actions);
     header.pack_end(&switch_view);
     header.pack_end(&search_toggle);
-    window.set_titlebar(Some(&header));
+    root.append(&header);
 
     let store = gio::ListStore::new::<glib::BoxedAnyObject>();
     let search = gtk::SearchEntry::builder()
@@ -136,10 +137,11 @@ pub fn open(app: &gtk::Application, requested: Option<&Path>) {
     let selection = gtk::SingleSelection::new(Some(filtered));
     selection.set_autoselect(false);
     selection.set_can_unselect(true);
-    let grid = gtk::GridView::new(Some(selection.clone()), Some(factory(true)));
+    let drag_browser = Rc::new(RefCell::new(std::rc::Weak::<Browser>::new()));
+    let grid = gtk::GridView::new(Some(selection.clone()), Some(factory(true, &drag_browser)));
     grid.set_max_columns(12);
     grid.add_css_class("file-grid");
-    let list = gtk::ListView::new(Some(selection.clone()), Some(factory(false)));
+    let list = gtk::ListView::new(Some(selection.clone()), Some(factory(false, &drag_browser)));
     list.add_css_class("file-list");
     let views = gtk::Stack::new();
     for (widget, name) in [
@@ -220,6 +222,10 @@ pub fn open(app: &gtk::Application, requested: Option<&Path>) {
         clipboard: RefCell::new(None),
         transferring: Cell::new(false),
     });
+    drag_browser.replace(Rc::downgrade(&browser));
+    add_drop_target(&browser.views, &drag_browser, |browser| {
+        Some(browser.current())
+    });
     for (label, icon, path) in places(&home) {
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         row.append(&gtk::Image::from_icon_name(icon));
@@ -227,6 +233,8 @@ pub fn open(app: &gtk::Application, requested: Option<&Path>) {
         let place = gtk::Button::builder().child(&row).build();
         place.add_css_class("flat");
         sidebar.append(&place);
+        let destination = path.clone();
+        add_drop_target(&place, &drag_browser, move |_| Some(destination.clone()));
         let weak = Rc::downgrade(&browser);
         place.connect_clicked(move |_| {
             if let Some(browser) = weak.upgrade() {
@@ -406,10 +414,10 @@ impl Browser {
                 let path = child.path();
                 let directory = path.is_dir();
                 let icon = if directory {
-                    gio::ThemedIcon::new("folder-symbolic").upcast()
+                    gio::ThemedIcon::new("folder").upcast()
                 } else {
                     let (content_type, _) = gio::content_type_guess(Some(&path), None);
-                    gio::content_type_get_symbolic_icon(&content_type)
+                    gio::content_type_get_icon(&content_type)
                 };
                 Some(Entry {
                     directory,
@@ -531,13 +539,32 @@ impl Browser {
         let Some((source, cut)) = self.clipboard.borrow().clone() else {
             return;
         };
+        self.transfer_items(vec![source], self.current(), cut, cut);
+    }
+
+    fn transfer_items(
+        self: &Rc<Self>,
+        sources: Vec<PathBuf>,
+        directory: PathBuf,
+        cut: bool,
+        clear_clipboard: bool,
+    ) -> bool {
+        if self.transferring.get() || sources.is_empty() {
+            return false;
+        }
         self.transferring.set(true);
         self.message
             .set_text(if cut { "Moving…" } else { "Copying…" });
-        let directory = self.current();
         let (sender, receiver) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let _ = sender.send(crate::transfer::transfer(&source, &directory, cut));
+            let mut failures = Vec::new();
+            for source in sources {
+                if let Err(error) = crate::transfer::transfer(&source, &directory, cut) {
+                    let name = source.file_name().unwrap_or_default().to_string_lossy();
+                    failures.push(format!("{name}: {error}"));
+                }
+            }
+            let _ = sender.send(failures);
         });
         let weak = Rc::downgrade(self);
         glib::timeout_add_local(std::time::Duration::from_millis(80), move || {
@@ -545,13 +572,15 @@ impl Browser {
                 return glib::ControlFlow::Break;
             };
             match receiver.try_recv() {
-                Ok(Ok(())) => {
-                    if cut {
+                Ok(failures) => {
+                    if clear_clipboard && failures.is_empty() {
                         browser.clipboard.replace(None);
                     }
                     browser.refresh();
+                    if !failures.is_empty() {
+                        browser.message.set_text(&failures.join("\n"));
+                    }
                 }
-                Ok(Err(error)) => browser.message.set_text(&error.to_string()),
                 Err(std::sync::mpsc::TryRecvError::Empty) => return glib::ControlFlow::Continue,
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     browser.message.set_text("File operation interrupted")
@@ -560,6 +589,7 @@ impl Browser {
             browser.transferring.set(false);
             glib::ControlFlow::Break
         });
+        true
     }
 
     fn edit_name(self: &Rc<Self>, rename: bool) {
@@ -697,8 +727,59 @@ fn places(home: &Path) -> Vec<(&'static str, &'static str, PathBuf)> {
     places
 }
 
-fn factory(grid: bool) -> gtk::SignalListItemFactory {
+type DragBrowser = Rc<RefCell<std::rc::Weak<Browser>>>;
+
+fn add_drop_target(
+    widget: &impl IsA<gtk::Widget>,
+    browser: &DragBrowser,
+    destination: impl Fn(&Browser) -> Option<PathBuf> + 'static,
+) {
+    let target = gtk::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY);
+    let destination = Rc::new(destination);
+    let resolve = destination.clone();
+    let owner = browser.clone();
+    target.connect_accept(move |target, drop| {
+        let incoming = drop.formats();
+        (incoming.contain_mime_type("text/uri-list")
+            || target
+                .formats()
+                .is_some_and(|formats| formats.match_(&incoming)))
+            && drop.actions().contains(gdk::DragAction::COPY)
+            && owner
+                .borrow()
+                .upgrade()
+                .is_some_and(|browser| !browser.transferring.get() && resolve(&browser).is_some())
+    });
+    let owner = browser.clone();
+    target.connect_drop(move |_, value, _, _| {
+        let Some(browser) = owner.borrow().upgrade() else {
+            return false;
+        };
+        let Some(directory) = destination(&browser) else {
+            return false;
+        };
+        let Ok(files) = value.get::<gdk::FileList>() else {
+            return false;
+        };
+        let Some(sources) = files
+            .files()
+            .iter()
+            .map(gio::File::path)
+            .collect::<Option<Vec<_>>>()
+        else {
+            browser
+                .message
+                .set_text("Only local files can be copied here");
+            return false;
+        };
+        browser.transfer_items(sources, directory, false, false)
+    });
+    widget.add_controller(target);
+}
+
+fn factory(grid: bool, browser: &DragBrowser) -> gtk::SignalListItemFactory {
     let factory = gtk::SignalListItemFactory::new();
+    let browser = browser.clone();
     factory.connect_setup(move |_, item| {
         let item = item.downcast_ref::<gtk::ListItem>().unwrap();
         let row = gtk::Box::new(
@@ -719,6 +800,32 @@ fn factory(grid: bool) -> gtk::SignalListItemFactory {
             .build();
         row.append(&icon);
         row.append(&name);
+        let source = gtk::DragSource::builder()
+            .actions(gdk::DragAction::COPY)
+            .build();
+        let weak_item = item.downgrade();
+        source.connect_prepare(move |_, _, _| {
+            let object = weak_item
+                .upgrade()?
+                .item()?
+                .downcast::<glib::BoxedAnyObject>()
+                .ok()?;
+            let file = gio::File::for_path(&object.borrow::<Entry>().path);
+            Some(gdk::ContentProvider::for_value(
+                &gdk::FileList::from_array(&[file]).to_value(),
+            ))
+        });
+        row.add_controller(source);
+        let weak_item = item.downgrade();
+        add_drop_target(&row, &browser, move |_| {
+            let object = weak_item
+                .upgrade()?
+                .item()?
+                .downcast::<glib::BoxedAnyObject>()
+                .ok()?;
+            let entry = object.borrow::<Entry>();
+            entry.directory.then(|| entry.path.clone())
+        });
         item.set_child(Some(&row));
     });
     factory.connect_bind(move |_, item| {

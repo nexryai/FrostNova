@@ -128,3 +128,12 @@ window.finder.transparent {
   padding: 12px;
   min-height: 180px;
 }
+.finder.transparent .finder-header,
+.finder.transparent .sidebar,
+.finder.transparent searchbar > revealer > box {
+  background: transparent;
+}
+.finder .file-item:drop(active),
+.finder .sidebar button:drop(active) {
+  background: @finder_selected;
+}

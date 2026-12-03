@@ -4,6 +4,8 @@ A GTK 4 file manager with a photo viewer and a local media player for Sway,
 Hyprland, and MangoWM. The file browser has place shortcuts, a location field,
 history, a folder filter, and grid and list views. Open a photo to browse other
 photos in the same folder. Open a video or audio file to access playback controls.
+Drag files onto a folder or a sidebar destination to copy them. You can also
+drop local files from another application into the current folder.
 
 ## Build and launch
 
