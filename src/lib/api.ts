@@ -11,12 +11,15 @@ export interface Entry {
     mime: string;
     size: number;
     modified: number | null;
+    added: number | null;
+    placeIcon: string | null;
 }
 
 export interface Listing {
     path: string;
     parent: string | null;
     entries: Entry[];
+    downloads: boolean;
     skipped: number;
 }
 
@@ -62,7 +65,44 @@ export interface TextFile {
     readOnly: boolean;
 }
 
+export interface StorageVolume {
+    uuid: string;
+    label: string;
+    filesystem: string;
+    path: string;
+    mountpoint: string | null;
+    managed: boolean;
+}
+
+export interface FileProperties {
+    mime: string;
+    size: number;
+    modified: number | null;
+    permissions: string;
+    uid: number;
+    gid: number;
+    link: string | null;
+    media: {
+        duration: number | null;
+        format: string | null;
+        streams: {
+            index: number;
+            codec_type: string | null;
+            codec_name: string | null;
+            codec_long_name: string | null;
+            width: number | null;
+            height: number | null;
+            sample_rate: string | null;
+            channels: number | null;
+        }[];
+    } | null;
+    mediaError: string | null;
+}
+
 export const api = {
+    storageVolumes: () => invoke<StorageVolume[]>("storage_volumes"),
+    storageMount: (uuid: string, unmount: boolean) => invoke<void>("storage_mount", { uuid, unmount }),
+    fileProperties: (path: string) => invoke<FileProperties>("file_properties", { path }),
     launch: () => invoke<Launch>("launch"),
     places: () => invoke<Place[]>("places"),
     listDirectory: (path: string, hidden: boolean) => invoke<Listing>("list_directory", { path, hidden }),

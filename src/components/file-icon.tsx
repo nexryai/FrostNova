@@ -1,4 +1,25 @@
-import { type Icon, IconDeviceDesktop, IconDownload, IconFile, IconFileCode, IconFileDescription, IconFileSpreadsheet, IconFileText, IconFileTypePdf, IconFileZip, IconFolder, IconFolderSymlink, IconHome, IconMovie, IconMusic, IconPhoto, IconServer } from "@tabler/icons-react";
+import {
+    type Icon,
+    IconDeviceDesktop,
+    IconDownload,
+    IconFile,
+    IconFileCode,
+    IconFileDescription,
+    IconFileSpreadsheet,
+    IconFileText,
+    IconFileTypePdf,
+    IconFileZip,
+    IconFolder,
+    IconFolderDown,
+    IconFolderShare,
+    IconFolderSymlink,
+    IconHome,
+    IconMovie,
+    IconMusic,
+    IconPhoto,
+    IconServer,
+    IconTemplate,
+} from "@tabler/icons-react";
 
 import type { Entry } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -8,7 +29,7 @@ const CODE = /^(text\/(x-|javascript|css|html|xml)|application\/(json|xml|javasc
 function iconFor(entry: Entry): { icon: Icon; tone: string } {
     if (entry.directory) {
         return {
-            icon: entry.symlink ? IconFolderSymlink : IconFolder,
+            icon: (entry.placeIcon === "downloads" ? IconFolderDown : PLACE_ICONS[entry.placeIcon ?? ""]) ?? (entry.symlink ? IconFolderSymlink : IconFolder),
             tone: "text-brand",
         };
     }
@@ -51,11 +72,14 @@ export function FileIcon({ entry, className }: { entry: Entry; className?: strin
 
 const PLACE_ICONS: Record<string, Icon> = {
     home: IconHome,
+    desktop: IconDeviceDesktop,
     documents: IconFileText,
     downloads: IconDownload,
     pictures: IconPhoto,
     music: IconMusic,
     videos: IconMovie,
+    public: IconFolderShare,
+    templates: IconTemplate,
     root: IconServer,
 };
 

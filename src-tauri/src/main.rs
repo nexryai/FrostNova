@@ -3,8 +3,10 @@ mod archive;
 mod archive_name;
 mod files;
 mod launcher;
+mod properties;
 mod sandbox;
 mod settings;
+mod storage;
 mod text;
 mod transfer;
 mod unpack;
@@ -77,11 +79,18 @@ fn allow_local_media(webview: tauri::webview::PlatformWebview) {
 
 fn main() -> ExitCode {
     let mut arguments = std::env::args_os().skip(1);
-    if arguments
+    match arguments
         .next()
-        .is_some_and(|mode| mode == archive::EXTRACT_MODE)
+        .as_deref()
+        .and_then(std::ffi::OsStr::to_str)
     {
-        return archive::run_child(arguments);
+        Some(archive::EXTRACT_MODE) => return archive::run_child(arguments),
+        Some(storage::MODE) => return storage::run_helper(std::env::args().skip(2).collect()),
+        _ => {}
+    }
+    if unsafe { libc::geteuid() } == 0 {
+        eprintln!("The FrostNova window must not run as root");
+        return ExitCode::FAILURE;
     }
 
     // Fork the helper while the process still has a single thread.
@@ -123,6 +132,9 @@ fn main() -> ExitCode {
             text::write_text,
             settings::load_settings,
             settings::save_settings,
+            storage::storage_volumes,
+            storage::storage_mount,
+            properties::file_properties,
         ])
         .setup(|app| {
             let window =

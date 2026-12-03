@@ -89,11 +89,14 @@ pub fn places() -> Vec<Place> {
     let home = home();
     let mut places = vec![("Home", "home", Some(home.clone()))];
     places.extend([
+        ("Desktop", "desktop", dirs::desktop_dir()),
         ("Documents", "documents", dirs::document_dir()),
         ("Downloads", "downloads", dirs::download_dir()),
         ("Pictures", "pictures", dirs::picture_dir()),
         ("Music", "music", dirs::audio_dir()),
         ("Videos", "videos", dirs::video_dir()),
+        ("Public", "public", dirs::public_dir()),
+        ("Templates", "templates", dirs::template_dir()),
     ]);
     places.push(("File System", "root", Some(PathBuf::from("/"))));
     places
@@ -125,6 +128,8 @@ pub struct Entry {
     mime: String,
     size: u64,
     modified: Option<u64>,
+    added: Option<u64>,
+    place_icon: Option<&'static str>,
 }
 
 #[derive(Serialize)]
@@ -133,14 +138,43 @@ pub struct Listing {
     path: String,
     parent: Option<String>,
     entries: Vec<Entry>,
+    downloads: bool,
     /// Items whose names cannot be represented in the interface.
     skipped: usize,
 }
 
-fn entry(path: PathBuf, name: String) -> Entry {
+fn timestamp(time: std::io::Result<std::time::SystemTime>) -> Option<u64> {
+    time.ok()?
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .map(|time| time.as_millis() as u64)
+}
+
+fn entry(path: PathBuf, name: String, places: &[Place], resolved_parent: Option<&Path>) -> Entry {
     let link = fs::symlink_metadata(&path);
     let metadata = fs::metadata(&path).or(link.as_ref().map(Clone::clone).map_err(|_| ()));
     let directory = metadata.as_ref().is_ok_and(fs::Metadata::is_dir);
+    let modified = metadata
+        .as_ref()
+        .ok()
+        .and_then(|metadata| timestamp(metadata.modified()));
+    let added = link
+        .as_ref()
+        .ok()
+        .and_then(|metadata| timestamp(metadata.created()))
+        .or(modified);
+    let place_icon = if directory {
+        let resolved = resolved_parent.map(|parent| parent.join(&name));
+        places
+            .iter()
+            .find(|place| {
+                let special = Path::new(&place.path);
+                special == path || resolved.as_deref() == Some(special)
+            })
+            .map(|place| place.icon)
+    } else {
+        None
+    };
     let mime = if directory {
         "inode/directory".to_owned()
     } else {
@@ -153,11 +187,9 @@ fn entry(path: PathBuf, name: String) -> Entry {
         kind: (!directory).then(|| kind(&path)).flatten(),
         symlink: link.is_ok_and(|link| link.is_symlink()),
         size: metadata.as_ref().map_or(0, fs::Metadata::len),
-        modified: metadata
-            .ok()
-            .and_then(|metadata| metadata.modified().ok())
-            .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-            .map(|time| time.as_millis() as u64),
+        modified,
+        added,
+        place_icon,
         path: path.to_string_lossy().into_owned(),
         directory,
         mime,
@@ -170,6 +202,19 @@ pub async fn list_directory(path: String, hidden: bool) -> Result<Listing, Strin
     blocking(move || {
         let directory = PathBuf::from(&path);
         let children = fs::read_dir(&directory).map_err(|error| error.to_string())?;
+        let special_places = places();
+        let resolved_parent = directory.canonicalize().ok();
+        let downloads = special_places.iter().any(|place| {
+            let special = Path::new(&place.path);
+            place.icon == "downloads"
+                && (special == directory
+                    || resolved_parent.as_ref().is_some_and(|parent| {
+                        special
+                            .canonicalize()
+                            .as_ref()
+                            .is_ok_and(|special| special == parent)
+                    }))
+        });
         let mut skipped = 0;
         let mut entries: Vec<_> = children
             .filter_map(Result::ok)
@@ -178,7 +223,14 @@ pub async fn list_directory(path: String, hidden: bool) -> Result<Listing, Strin
                     skipped += 1;
                     return None;
                 };
-                (hidden || !name.starts_with('.')).then(|| entry(child.path(), name))
+                (hidden || !name.starts_with('.')).then(|| {
+                    entry(
+                        child.path(),
+                        name,
+                        &special_places,
+                        resolved_parent.as_deref(),
+                    )
+                })
             })
             .collect();
         entries.sort_by(|a, b| {
@@ -191,6 +243,7 @@ pub async fn list_directory(path: String, hidden: bool) -> Result<Listing, Strin
             parent: directory.parent().and_then(Path::to_str).map(str::to_owned),
             path,
             entries,
+            downloads,
             skipped,
         })
     })

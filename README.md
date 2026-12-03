@@ -84,6 +84,36 @@ folders, the selection and other highlights. The Wayland app ID is
 
 The window has no title bar. Drag the header to move it in floating mode.
 
+## External storage and file properties
+
+**External Storage** in the sidebar lists supported removable and hot-plug volumes
+with a filesystem UUID. Select an unmounted volume to mount it at
+`/var/frostnova/mnt/<UUID>`. Use its eject button to unmount it. Volumes mounted
+elsewhere can be opened at their existing location.
+
+Mounting uses `lsblk`, `blkid`, `mount`, and `umount` from util-linux, and does not need
+GVfs. Install the release binary in a root-owned directory, for example:
+
+```sh
+sudo install -o root -g root -m 0755 out/frostnova /usr/local/bin/frostnova
+```
+
+Run `frostnova` as your normal user. A running Polkit authentication agent and
+`pkexec` are needed to authorize the storage helper. On Fedora, `pkexec` is
+provided by `polkit`. Supported kernel filesystems include FAT, exFAT, NTFS
+(via `ntfs3`), ext2/3/4, Btrfs, XFS, ISO 9660 and UDF. Filesystems with Unix
+permissions keep their existing ownership and permissions.
+
+Right-click an item and choose **Properties** to see its MIME type, size,
+modification time, permissions, and ownership. The `file` utility improves MIME
+detection, and `ffprobe` adds media duration, container, codecs, and stream
+details. On Fedora, install `file` and `ffmpeg-free` for this metadata.
+
+XDG user directories have dedicated icons. The configured Downloads folder
+groups items into sections such as Today, Yesterday, and Last week in both
+views. Date Added uses the filesystem creation time, or the modification
+time if creation time is unavailable.
+
 ## Network restrictions
 
 FrostNova does not use the network. Before it starts the window, it applies a

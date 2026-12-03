@@ -1,4 +1,4 @@
-import { lazy, type ReactNode, type PointerEvent as ReactPointerEvent, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { Fragment, lazy, type ReactNode, type PointerEvent as ReactPointerEvent, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 
 import {
     IconAppWindow,
@@ -14,6 +14,7 @@ import {
     IconFolderOpen,
     IconFolderPlus,
     IconFolderX,
+    IconInfoCircle,
     IconLayoutGrid,
     IconList,
     IconLoader2,
@@ -31,12 +32,14 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { toast } from "sonner";
 
 import { FileIcon, PlaceIcon } from "@/components/file-icon";
+import { FilePropertiesDialog } from "@/components/file-properties";
 import MediaPage from "@/components/media-page";
 import { NameDialog } from "@/components/name-dialog";
 import { OpenWithDialog } from "@/components/open-with-dialog";
 import PhotoViewer from "@/components/photo-viewer";
 import { SettingsDialog } from "@/components/settings-dialog";
 import { useSettings } from "@/components/settings-provider";
+import { StorageVolumes } from "@/components/storage-volumes";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { ContextMenu, ContextMenuCheckboxItem, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuShortcut, ContextMenuTrigger } from "@/components/ui/context-menu";
@@ -48,6 +51,7 @@ import { Separator } from "@/components/ui/separator";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { api, baseName, type Entry, errorMessage, formatSize, type Launch, type Listing, type Place, type TextFile } from "@/lib/api";
+import { downloadGroups } from "@/lib/download-groups";
 import { cn } from "@/lib/utils";
 
 // CodeMirror and its language modes load only when a file is edited.
@@ -120,6 +124,7 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
 
     const locationRef = useRef<HTMLInputElement>(null);
     const filterRef = useRef<HTMLInputElement>(null);
+    const [propertiesTarget, setPropertiesTarget] = useState<Entry | null>(null);
     const itemsRef = useRef<HTMLDivElement>(null);
     const pending = useRef<PendingDrag | null>(null);
     const suppressClick = useRef(false);
@@ -129,10 +134,13 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
     }, [current]);
 
     const entries = useMemo(() => listing?.entries ?? [], [listing]);
-    const visible = useMemo(() => {
+    const filtered = useMemo(() => {
         const needle = filter.toLowerCase();
         return needle ? entries.filter((entry) => entry.name.toLowerCase().includes(needle)) : entries;
     }, [entries, filter]);
+    const showDownloadGroups = listing?.downloads ?? false;
+    const groups = useMemo(() => (showDownloadGroups ? downloadGroups(filtered) : null), [filtered, showDownloadGroups]);
+    const visible = groups?.entries ?? filtered;
     const selectedEntry = useMemo(() => entries.find((entry) => entry.path === selected) ?? null, [entries, selected]);
     const photos = useMemo(() => entries.filter((entry) => entry.kind === "photo"), [entries]);
     const tracks = useMemo(() => entries.filter((entry) => entry.kind === "audio"), [entries]);
@@ -347,7 +355,21 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
         // Without a selection, moving forward starts before the first item and
         // moving back starts after the last, so End selects the last item.
         const start = index >= 0 ? index : delta > 0 ? -1 : visible.length;
-        const next = Math.max(0, Math.min(visible.length - 1, start + delta));
+        let next = Math.max(0, Math.min(visible.length - 1, start + delta));
+        if (groups && settings.view === "grid" && index >= 0 && (key === "ArrowUp" || key === "ArrowDown") && itemsRef.current) {
+            const items = Array.from(itemsRef.current.querySelectorAll<HTMLElement>("[data-index]"));
+            const origin = items[index];
+            if (origin) {
+                const direction = key === "ArrowUp" ? -1 : 1;
+                next = index;
+                for (let candidate = index + direction; candidate >= 0 && candidate < items.length; candidate += direction) {
+                    const item = items[candidate];
+                    if (item.offsetTop === origin.offsetTop) continue;
+                    if (next !== index && item.offsetTop !== items[next].offsetTop) break;
+                    if (next === index || Math.abs(item.offsetLeft - origin.offsetLeft) < Math.abs(items[next].offsetLeft - origin.offsetLeft)) next = candidate;
+                }
+            }
+        }
         const entry = visible[next];
         setSelected(entry.path);
         itemsRef.current?.querySelector(`[data-index="${next}"]`)?.scrollIntoView({ block: "nearest" });
@@ -361,7 +383,7 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
 
     // Keyboard shortcuts for the whole window.
     const handleKey = useEffectEvent((event: KeyboardEvent) => {
-        if (editing || nameRequest || trashTarget || deleteTarget || openWithTarget || settingsOpen) {
+        if (editing || nameRequest || trashTarget || deleteTarget || openWithTarget || propertiesTarget || settingsOpen || document.querySelector('[role="alertdialog"][data-open]')) {
             return;
         }
         const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
@@ -486,7 +508,7 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
     });
 
     const handleExternalDrop = useEffectEvent((payload: DragDropEvent) => {
-        if (viewer || editing || nameRequest || trashTarget || deleteTarget || openWithTarget || settingsOpen) {
+        if (viewer || editing || nameRequest || trashTarget || deleteTarget || openWithTarget || propertiesTarget || settingsOpen || document.querySelector('[role="alertdialog"][data-open]')) {
             return;
         }
         if (payload.type === "leave") {
@@ -658,6 +680,7 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
             {trashDialog}
             {deleteDialog}
             {openWithDialog}
+            {propertiesTarget && <FilePropertiesDialog entry={propertiesTarget} onClose={() => setPropertiesTarget(null)} />}
             {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
         </>
     );
@@ -725,6 +748,10 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
             <ContextMenuItem onClick={() => setOpenWithTarget(entry)}>
                 <IconAppWindow />
                 Open With…
+            </ContextMenuItem>
+            <ContextMenuItem onClick={() => setPropertiesTarget(entry)}>
+                <IconInfoCircle />
+                Properties
             </ContextMenuItem>
             <ContextMenuSeparator />
             <ContextMenuItem onClick={() => stage(true)}>
@@ -794,7 +821,7 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
                     <p className="px-2 pt-2 pb-1 text-xs font-medium text-muted-foreground">Places</p>
                     {places.map((place) => (
                         <Button
-                            key={place.path}
+                            key={place.icon}
                             variant="ghost"
                             data-drop-path={place.path}
                             data-active={current === place.path}
@@ -805,6 +832,14 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
                             {place.label}
                         </Button>
                     ))}
+                    <StorageVolumes
+                        onVisit={(path) => void visit(path)}
+                        onUnmount={(path) => {
+                            if (currentRef.current === path || currentRef.current.startsWith(`${path}/`)) {
+                                void visit(places.find((place) => place.icon === "home")?.path ?? "/");
+                            }
+                        }}
+                    />
                 </nav>
                 <div className="p-2">
                     <Button variant="ghost" className="w-full justify-start gap-2.5 font-normal" onClick={() => setSettingsOpen(true)}>
@@ -894,6 +929,10 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
                                 <IconAppWindow />
                                 Open Selected With…
                             </DropdownMenuItem>
+                            <DropdownMenuItem disabled={!selectedEntry} onClick={() => selectedEntry && setPropertiesTarget(selectedEntry)}>
+                                <IconInfoCircle />
+                                Properties
+                            </DropdownMenuItem>
                             <DropdownMenuItem variant="destructive" disabled={!selectedEntry} onClick={() => selectedEntry && setTrashTarget(selectedEntry)}>
                                 <IconTrash />
                                 Move Selected to Trash
@@ -982,48 +1021,52 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
                                         <div className="grid grid-cols-[minmax(0,1fr)_6rem_10rem] gap-3 px-2 pb-1 text-xs text-muted-foreground">
                                             <span>Name</span>
                                             <span className="text-right">Size</span>
-                                            <span>Modified</span>
+                                            <span>{groups ? "Date Added" : "Modified"}</span>
                                         </div>
                                     )}
                                     {visible.map((entry, index) => {
                                         const isSelected = entry.path === selected;
                                         const isTarget = entry.directory && dropTarget === entry.path;
                                         const isCut = clipboard?.cut && clipboard.path === entry.path;
+                                        const heading = groups?.headings.get(index);
+                                        const date = groups ? entry.added : entry.modified;
                                         return (
-                                            <div
-                                                key={entry.path}
-                                                data-index={index}
-                                                data-entry-path={entry.path}
-                                                data-drop-path={entry.directory ? entry.path : undefined}
-                                                title={entry.name}
-                                                onPointerDown={(event) => startDrag(event, entry)}
-                                                onClick={() => clickEntry(entry)}
-                                                onDoubleClick={() => activate(entry)}
-                                                className={cn(
-                                                    "rounded-lg transition-colors select-none hover:bg-muted/70",
-                                                    isGrid ? "flex flex-col items-center gap-1.5 px-1.5 pt-2.5 pb-2 text-center" : "grid grid-cols-[minmax(0,1fr)_6rem_10rem] items-center gap-3 px-2 py-1.5",
-                                                    isSelected && "bg-brand/15 ring-1 ring-brand/40 hover:bg-brand/20",
-                                                    isTarget && "bg-brand/20 ring-2 ring-brand",
-                                                    isCut && "opacity-50",
-                                                    drag?.entry.path === entry.path && "opacity-40",
-                                                )}
-                                            >
-                                                {isGrid ? (
-                                                    <>
-                                                        <FileIcon entry={entry} className="size-12" />
-                                                        <span className="line-clamp-2 w-full text-xs break-all">{entry.name}</span>
-                                                    </>
-                                                ) : (
-                                                    <>
-                                                        <span className="flex min-w-0 items-center gap-2.5">
-                                                            <FileIcon entry={entry} className="size-5" />
-                                                            <span className="truncate">{entry.name}</span>
-                                                        </span>
-                                                        <span className="text-right text-xs text-muted-foreground tabular-nums">{entry.directory ? "—" : formatSize(entry.size)}</span>
-                                                        <span className="truncate text-xs text-muted-foreground tabular-nums">{entry.modified === null ? "—" : new Date(entry.modified).toLocaleString()}</span>
-                                                    </>
-                                                )}
-                                            </div>
+                                            <Fragment key={entry.path}>
+                                                {heading && <h2 className="col-span-full border-b px-2 pt-3 pb-1.5 text-xs font-semibold text-muted-foreground">{heading}</h2>}
+                                                <div
+                                                    data-index={index}
+                                                    data-entry-path={entry.path}
+                                                    data-drop-path={entry.directory ? entry.path : undefined}
+                                                    title={entry.name}
+                                                    onPointerDown={(event) => startDrag(event, entry)}
+                                                    onClick={() => clickEntry(entry)}
+                                                    onDoubleClick={() => activate(entry)}
+                                                    className={cn(
+                                                        "rounded-lg transition-colors select-none hover:bg-muted/70",
+                                                        isGrid ? "flex flex-col items-center gap-1.5 px-1.5 pt-2.5 pb-2 text-center" : "grid grid-cols-[minmax(0,1fr)_6rem_10rem] items-center gap-3 px-2 py-1.5",
+                                                        isSelected && "bg-brand/15 ring-1 ring-brand/40 hover:bg-brand/20",
+                                                        isTarget && "bg-brand/20 ring-2 ring-brand",
+                                                        isCut && "opacity-50",
+                                                        drag?.entry.path === entry.path && "opacity-40",
+                                                    )}
+                                                >
+                                                    {isGrid ? (
+                                                        <>
+                                                            <FileIcon entry={entry} className="size-12" />
+                                                            <span className="line-clamp-2 w-full text-xs break-all">{entry.name}</span>
+                                                        </>
+                                                    ) : (
+                                                        <>
+                                                            <span className="flex min-w-0 items-center gap-2.5">
+                                                                <FileIcon entry={entry} className="size-5" />
+                                                                <span className="truncate">{entry.name}</span>
+                                                            </span>
+                                                            <span className="text-right text-xs text-muted-foreground tabular-nums">{entry.directory ? "—" : formatSize(entry.size)}</span>
+                                                            <span className="truncate text-xs text-muted-foreground tabular-nums">{date === null ? "—" : new Date(date).toLocaleString()}</span>
+                                                        </>
+                                                    )}
+                                                </div>
+                                            </Fragment>
                                         );
                                     })}
                                 </div>

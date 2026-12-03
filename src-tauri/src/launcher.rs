@@ -3,43 +3,38 @@
 //! Processes inherit Landlock and seccomp restrictions, so an application
 //! started by FrostNova would have no network access. A helper forked before
 //! the restrictions apply starts applications instead. It accepts only
-//! absolute paths of existing files and desktop entry IDs, which it resolves
-//! itself, so it cannot be asked to run arbitrary commands or open URLs.
+//! absolute paths, desktop entry IDs it resolves itself, and requests to
+//! elevate the fixed storage helper for a filesystem UUID.
 
 use std::{
     ffi::{OsStr, OsString},
-    fs::File,
     io::{self, BufRead, BufReader, Write},
-    os::{
-        fd::{FromRawFd, OwnedFd},
-        unix::{
-            ffi::{OsStrExt, OsStringExt},
-            process::CommandExt,
-        },
+    os::unix::{
+        ffi::{OsStrExt, OsStringExt},
+        fs::MetadataExt,
+        net::UnixStream,
+        process::CommandExt,
     },
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::Mutex,
+    sync::{Arc, Mutex},
 };
 
-pub struct Launcher(Mutex<File>);
+#[derive(Clone)]
+pub struct Launcher(Arc<Mutex<BufReader<UnixStream>>>);
 
 impl Launcher {
     /// Forks the helper. Call this before any other thread starts.
     pub fn spawn() -> io::Result<Self> {
-        let mut fds = [0; 2];
-        if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
-            return Err(io::Error::last_os_error());
-        }
-        let (read, write) = unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
+        let (caller, helper) = UnixStream::pair()?;
         match unsafe { libc::fork() } {
             -1 => Err(io::Error::last_os_error()),
             0 => {
-                drop(write);
-                serve(File::from(read));
+                drop(caller);
+                serve(helper);
                 unsafe { libc::_exit(0) }
             }
-            _ => Ok(Self(Mutex::new(File::from(write)))),
+            _ => Ok(Self(Arc::new(Mutex::new(BufReader::new(caller))))),
         }
     }
 
@@ -54,6 +49,14 @@ impl Launcher {
     }
 
     fn send(&self, fields: &[&[u8]]) -> io::Result<()> {
+        let mut socket = self
+            .0
+            .try_lock()
+            .map_err(|_| io::Error::other("The storage helper is busy"))?;
+        Self::send_to(socket.get_mut(), fields)
+    }
+
+    fn send_to(output: &mut UnixStream, fields: &[&[u8]]) -> io::Result<()> {
         let mut request = Vec::new();
         for field in fields {
             if field.contains(&0) {
@@ -62,40 +65,104 @@ impl Launcher {
             request.extend_from_slice(field);
             request.push(0);
         }
-        self.0.lock().unwrap().write_all(&request)
+        output.write_all(&request)
+    }
+
+    pub fn storage(&self, uuid: &str, unmount: bool) -> Result<(), String> {
+        let mut socket = self.0.lock().unwrap();
+        let action: &[u8] = if unmount { b"unmount" } else { b"mount" };
+        Self::send_to(socket.get_mut(), &[b"storage", action, uuid.as_bytes()])
+            .map_err(|error| error.to_string())?;
+        let mut reply = String::new();
+        if socket
+            .read_line(&mut reply)
+            .map_err(|error| error.to_string())?
+            == 0
+        {
+            return Err("Storage helper disconnected".to_owned());
+        }
+        serde_json::from_str(&reply).map_err(|error| error.to_string())?
     }
 }
 
-fn serve(input: File) {
+fn field(input: &mut impl BufRead) -> Option<Vec<u8>> {
+    let mut value = Vec::new();
+    input.read_until(0, &mut value).ok()?;
+    (value.pop() == Some(0)).then_some(value)
+}
+
+fn serve(input: UnixStream) {
     let mut input = BufReader::new(input);
-    // Each field ends with a NUL byte. The pipe closes when FrostNova exits.
-    let mut field = || {
-        let mut value = Vec::new();
-        match input.read_until(0, &mut value) {
-            Ok(_) if value.pop() == Some(0) => Some(value),
-            _ => None,
-        }
-    };
-    while let Some(kind) = field() {
+    while let Some(kind) = field(&mut input) {
         match kind.as_slice() {
             b"open" => {
-                let Some(path) = field() else { break };
+                let Some(path) = field(&mut input) else { break };
                 let path = PathBuf::from(OsString::from_vec(path));
                 if path.is_absolute() && path.is_file() {
                     launch(&[OsStr::new("xdg-open"), path.as_os_str()]);
                 }
             }
             b"with" => {
-                let (Some(id), Some(path)) = (field(), field()) else {
+                let (Some(id), Some(path)) = (field(&mut input), field(&mut input)) else {
                     break;
                 };
                 if let (Ok(id), Ok(path)) = (String::from_utf8(id), String::from_utf8(path)) {
                     open_with(&id, &path);
                 }
             }
+            b"storage" => {
+                let (Some(action), Some(uuid)) = (field(&mut input), field(&mut input)) else {
+                    break;
+                };
+                let result = elevate(&action, &uuid);
+                if writeln!(
+                    input.get_mut(),
+                    "{}",
+                    serde_json::to_string(&result).unwrap()
+                )
+                .is_err()
+                {
+                    break;
+                }
+            }
             _ => break,
         }
     }
+}
+
+fn elevate(action: &[u8], uuid: &[u8]) -> Result<(), String> {
+    let executable = std::env::current_exe()
+        .and_then(std::fs::canonicalize)
+        .map_err(|error| error.to_string())?;
+    for path in executable.ancestors() {
+        let metadata = std::fs::metadata(path).map_err(|error| error.to_string())?;
+        if metadata.uid() != 0 || metadata.mode() & 0o022 != 0 {
+            return Err("Install frostnova in a root-owned location, such as /usr/local/bin, to enable mounting".to_owned());
+        }
+    }
+    let result = Command::new("/usr/bin/pkexec")
+        .arg("--disable-internal-agent")
+        .arg(executable)
+        .arg(crate::storage::MODE)
+        .arg(OsStr::from_bytes(action))
+        .arg(OsStr::from_bytes(uuid))
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|error| format!("Could not start pkexec: {error}"))?;
+    if result.status.success() {
+        return Ok(());
+    }
+    if result.status.code() == Some(126) {
+        return Err("Authentication cancelled".to_owned());
+    }
+    let message = String::from_utf8_lossy(&result.stderr);
+    if message.trim().is_empty() {
+        return Err(
+            "Storage operation failed. Check that a Polkit authentication agent is running."
+                .to_owned(),
+        );
+    }
+    Err(message.trim().to_owned())
 }
 
 fn open_with(id: &str, path: &str) {
