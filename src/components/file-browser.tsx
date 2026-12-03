@@ -1,6 +1,8 @@
 import {
+  lazy,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
+  Suspense,
   useCallback,
   useEffect,
   useEffectEvent,
@@ -16,8 +18,10 @@ import {
   IconClipboard,
   IconCopy,
   IconDotsVertical,
+  IconAppWindow,
   IconExternalLink,
   IconEye,
+  IconTrashX,
   IconFilter,
   IconFolderOpen,
   IconFolderPlus,
@@ -40,6 +44,7 @@ import { toast } from "sonner"
 import { FileIcon, PlaceIcon } from "@/components/file-icon"
 import MediaPage from "@/components/media-page"
 import { NameDialog } from "@/components/name-dialog"
+import { OpenWithDialog } from "@/components/open-with-dialog"
 import PhotoViewer from "@/components/photo-viewer"
 import { SettingsDialog } from "@/components/settings-dialog"
 import { useSettings } from "@/components/settings-provider"
@@ -97,8 +102,12 @@ import {
   type Launch,
   type Listing,
   type Place,
+  type TextFile,
 } from "@/lib/api"
 import { cn } from "@/lib/utils"
+
+// CodeMirror and its language modes load only when a file is edited.
+const TextEditor = lazy(() => import("@/components/text-editor"))
 
 type History = { items: string[]; position: number }
 type NameRequest = { mode: "new" } | { mode: "rename"; entry: Entry }
@@ -187,6 +196,12 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
   const [viewer, setViewer] = useState<Entry | null>(null)
   const [nameRequest, setNameRequest] = useState<NameRequest | null>(null)
   const [trashTarget, setTrashTarget] = useState<Entry | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<Entry | null>(null)
+  const [openWithTarget, setOpenWithTarget] = useState<Entry | null>(null)
+  const [editing, setEditing] = useState<{
+    entry: Entry
+    file: TextFile
+  } | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [menuEntry, setMenuEntry] = useState<Entry | null>(null)
   const [drag, setDrag] = useState<Drag | null>(null)
@@ -215,6 +230,10 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
   )
   const photos = useMemo(
     () => entries.filter((entry) => entry.kind === "photo"),
+    [entries]
+  )
+  const tracks = useMemo(
+    () => entries.filter((entry) => entry.kind === "audio"),
     [entries]
   )
 
@@ -329,6 +348,28 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
       setSelected(entry.path)
       setViewer(entry)
     } else {
+      void openFile(entry, false)
+    }
+  }
+
+  /**
+   * Opens text in the built-in editor and other files in their default
+   * application. With `editorOnly`, other files are reported instead.
+   */
+  const openFile = async (entry: Entry, editorOnly: boolean) => {
+    let file: TextFile | null
+    try {
+      file = await api.readText(entry.path)
+    } catch (error) {
+      toast.error(errorMessage(error))
+      return
+    }
+    if (file) {
+      setSelected(entry.path)
+      setEditing({ entry, file })
+    } else if (editorOnly) {
+      toast.error("This file is not UTF-8 text or is larger than 8 MiB")
+    } else {
       api
         .openExternal(entry.path)
         .catch((error) => toast.error(errorMessage(error)))
@@ -378,19 +419,22 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
     reloadForHidden()
   }, [settings.showHidden])
 
-  const trash = async (entry: Entry) => {
+  const remove = async (entry: Entry, permanently: boolean) => {
     try {
-      await api.trashEntry(entry.path)
+      await (permanently
+        ? api.deleteEntry(entry.path)
+        : api.trashEntry(entry.path))
     } catch (error) {
       toast.error(errorMessage(error))
       return
     }
     if (viewer?.path === entry.path) {
-      const index = photos.findIndex((photo) => photo.path === entry.path)
+      const list = viewer.kind === "photo" ? photos : tracks
+      const index = list.findIndex((item) => item.path === entry.path)
       const next =
-        viewer.kind === "photo"
-          ? (photos[index + 1] ?? photos[index - 1])
-          : undefined
+        viewer.kind === "video"
+          ? undefined
+          : (list[index + 1] ?? list[index - 1])
       setViewer(next ?? null)
     }
     if (clipboard?.path === entry.path) setClipboard(null)
@@ -424,8 +468,10 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
       End: Infinity,
     }[key]
     if (delta === undefined) return
-    const next =
-      index < 0 ? 0 : Math.max(0, Math.min(visible.length - 1, index + delta))
+    // Without a selection, moving forward starts before the first item and
+    // moving back starts after the last, so End selects the last item.
+    const start = index >= 0 ? index : delta > 0 ? -1 : visible.length
+    const next = Math.max(0, Math.min(visible.length - 1, start + delta))
     const entry = visible[next]
     setSelected(entry.path)
     itemsRef.current
@@ -441,7 +487,16 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
 
   // Keyboard shortcuts for the whole window.
   const handleKey = useEffectEvent((event: KeyboardEvent) => {
-    if (nameRequest || trashTarget || settingsOpen) return
+    if (
+      editing ||
+      nameRequest ||
+      trashTarget ||
+      deleteTarget ||
+      openWithTarget ||
+      settingsOpen
+    ) {
+      return
+    }
     const key = event.key.length === 1 ? event.key.toLowerCase() : event.key
     const ctrl = event.ctrlKey && !event.altKey && !event.metaKey
     const editable = isEditable(event.target)
@@ -502,6 +557,32 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
       paste()
     } else if (key === "F2" && selectedEntry) {
       setNameRequest({ mode: "rename", entry: selectedEntry })
+    } else if (
+      key === "ContextMenu" ||
+      (key === "F10" && event.shiftKey && !event.ctrlKey)
+    ) {
+      // Open the context menu of the selection, or of the folder.
+      event.preventDefault()
+      const target =
+        (selected &&
+          itemsRef.current?.querySelector<HTMLElement>(
+            `[data-entry-path="${CSS.escape(selected)}"]`
+          )) ||
+        itemsRef.current
+      if (target) {
+        const bounds = target.getBoundingClientRect()
+        target.dispatchEvent(
+          new MouseEvent("contextmenu", {
+            bubbles: true,
+            cancelable: true,
+            button: 2,
+            clientX: bounds.left + Math.min(bounds.width / 2, 48),
+            clientY: bounds.top + Math.min(bounds.height / 2, 48),
+          })
+        )
+      }
+    } else if (key === "Delete" && event.shiftKey && selectedEntry) {
+      setDeleteTarget(selectedEntry)
     } else if (key === "Delete" && selectedEntry) {
       setTrashTarget(selectedEntry)
     } else if (key === "Enter" && selectedEntry) {
@@ -561,7 +642,17 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
   })
 
   const handleExternalDrop = useEffectEvent((payload: DragDropEvent) => {
-    if (viewer || nameRequest || trashTarget || settingsOpen) return
+    if (
+      viewer ||
+      editing ||
+      nameRequest ||
+      trashTarget ||
+      deleteTarget ||
+      openWithTarget ||
+      settingsOpen
+    ) {
+      return
+    }
     if (payload.type === "leave") {
       setDropTarget(null)
       return
@@ -684,7 +775,7 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
             onClick={() => {
               const target = trashTarget
               setTrashTarget(null)
-              if (target) void trash(target)
+              if (target) void remove(target, false)
             }}
           >
             Move to Trash
@@ -694,15 +785,104 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
     </AlertDialog>
   )
 
+  const deleteDialog = (
+    <AlertDialog
+      open={deleteTarget !== null}
+      onOpenChange={(open) => !open && setDeleteTarget(null)}
+    >
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>
+            Permanently delete “{deleteTarget?.name}”?
+          </AlertDialogTitle>
+          <AlertDialogDescription>
+            {deleteTarget?.directory
+              ? "The folder and everything in it will be deleted. "
+              : ""}
+            This cannot be undone.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel autoFocus>Cancel</AlertDialogCancel>
+          <AlertDialogAction
+            variant="destructive"
+            onClick={() => {
+              const target = deleteTarget
+              setDeleteTarget(null)
+              if (target) void remove(target, true)
+            }}
+          >
+            Delete Permanently
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  )
+
+  const openWithDialog = openWithTarget && (
+    <OpenWithDialog
+      entry={openWithTarget}
+      builtInLabel={
+        openWithTarget.directory
+          ? undefined
+          : openWithTarget.kind === "photo"
+            ? "Photo Viewer"
+            : openWithTarget.kind === "audio" || openWithTarget.kind === "video"
+              ? "Media Player"
+              : openWithTarget.kind === "archive"
+                ? "Extract Here"
+                : "Text Editor"
+      }
+      onBuiltIn={
+        openWithTarget.directory
+          ? undefined
+          : () => {
+              const target = openWithTarget
+              if (target.kind) activate(target)
+              else void openFile(target, true)
+            }
+      }
+      onClose={() => setOpenWithTarget(null)}
+    />
+  )
+
   const dialogs = (
     <>
       {nameDialog}
       {trashDialog}
+      {deleteDialog}
+      {openWithDialog}
       {settingsOpen && (
         <SettingsDialog onClose={() => setSettingsOpen(false)} />
       )}
     </>
   )
+
+  if (editing) {
+    return (
+      <>
+        <Suspense
+          fallback={
+            <div className="flex h-full items-center justify-center bg-background">
+              <IconLoader2 className="size-5 animate-spin text-muted-foreground" />
+            </div>
+          }
+        >
+          <TextEditor
+            key={editing.entry.path}
+            entry={editing.entry}
+            file={editing.file}
+            onClose={() => {
+              setEditing(null)
+              void reload()
+            }}
+            onOpenWith={() => setOpenWithTarget(editing.entry)}
+          />
+        </Suspense>
+        {dialogs}
+      </>
+    )
+  }
 
   if (viewer?.kind === "photo") {
     const position = photos.findIndex((photo) => photo.path === viewer.path)
@@ -726,6 +906,11 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
       <>
         <MediaPage
           entry={viewer}
+          tracks={tracks}
+          onSelect={(entry) => {
+            setSelected(entry.path)
+            setViewer(entry)
+          }}
           onClose={() => setViewer(null)}
           onTrash={() => setTrashTarget(viewer)}
         />
@@ -745,6 +930,10 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
           <IconExternalLink />
         )}
         Open
+      </ContextMenuItem>
+      <ContextMenuItem onClick={() => setOpenWithTarget(entry)}>
+        <IconAppWindow />
+        Open With…
       </ContextMenuItem>
       <ContextMenuSeparator />
       <ContextMenuItem onClick={() => stage(true)}>
@@ -772,6 +961,14 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
         <IconTrash />
         Move to Trash
         <ContextMenuShortcut>Del</ContextMenuShortcut>
+      </ContextMenuItem>
+      <ContextMenuItem
+        variant="destructive"
+        onClick={() => setDeleteTarget(entry)}
+      >
+        <IconTrashX />
+        Delete Permanently
+        <ContextMenuShortcut>Shift+Del</ContextMenuShortcut>
       </ContextMenuItem>
     </>
   )
@@ -808,12 +1005,12 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
 
   return (
     <div className={cn("flex h-full", drag && "cursor-grabbing")}>
-      <aside className="flex w-52 shrink-0 flex-col border-r app-sidebar">
+      <aside className="flex w-52 shrink-0 flex-col border-r bg-sidebar">
         <div
           data-tauri-drag-region
           className="flex h-12 shrink-0 items-center gap-2 px-4 font-heading font-semibold"
         >
-          <IconSnowflake className="pointer-events-none size-5 text-sky-500 dark:text-sky-400" />
+          <IconSnowflake className="pointer-events-none size-5 text-brand" />
           <span className="pointer-events-none">FrostNova</span>
         </div>
         <nav className="flex flex-1 flex-col gap-0.5 overflow-y-auto px-2 pb-2">
@@ -828,7 +1025,7 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
               data-active={current === place.path}
               className={cn(
                 "justify-start gap-2.5 font-normal data-[active=true]:bg-muted data-[active=true]:font-medium",
-                dropTarget === place.path && "ring-2 ring-primary"
+                dropTarget === place.path && "ring-2 ring-brand"
               )}
               onClick={() => void visit(place.path)}
             >
@@ -849,7 +1046,7 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
         </div>
       </aside>
 
-      <main className="flex min-w-0 flex-1 flex-col app-surface">
+      <main className="flex min-w-0 flex-1 flex-col bg-background">
         <header
           data-tauri-drag-region
           className="flex h-12 shrink-0 items-center gap-1 border-b px-2"
@@ -968,6 +1165,15 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
                 <DropdownMenuShortcut>F2</DropdownMenuShortcut>
               </DropdownMenuItem>
               <DropdownMenuItem
+                disabled={!selectedEntry}
+                onClick={() =>
+                  selectedEntry && setOpenWithTarget(selectedEntry)
+                }
+              >
+                <IconAppWindow />
+                Open Selected With…
+              </DropdownMenuItem>
+              <DropdownMenuItem
                 variant="destructive"
                 disabled={!selectedEntry}
                 onClick={() => selectedEntry && setTrashTarget(selectedEntry)}
@@ -975,6 +1181,15 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
                 <IconTrash />
                 Move Selected to Trash
                 <DropdownMenuShortcut>Del</DropdownMenuShortcut>
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                variant="destructive"
+                disabled={!selectedEntry}
+                onClick={() => selectedEntry && setDeleteTarget(selectedEntry)}
+              >
+                <IconTrashX />
+                Delete Selected Permanently
+                <DropdownMenuShortcut>Shift+Del</DropdownMenuShortcut>
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuCheckboxItem
@@ -1042,7 +1257,7 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
               className={cn(
                 "h-full",
                 dropTarget === current &&
-                  "bg-primary/5 ring-2 ring-primary ring-inset"
+                  "bg-brand/5 ring-2 ring-brand ring-inset"
               )}
               data-drop-path={current}
               onPointerDown={(event) => {
@@ -1120,8 +1335,8 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
                             ? "flex flex-col items-center gap-1.5 px-1.5 pt-2.5 pb-2 text-center"
                             : "grid grid-cols-[minmax(0,1fr)_6rem_10rem] items-center gap-3 px-2 py-1.5",
                           isSelected &&
-                            "bg-primary/10 ring-1 ring-primary/30 hover:bg-primary/15",
-                          isTarget && "bg-primary/15 ring-2 ring-primary",
+                            "bg-brand/15 ring-1 ring-brand/40 hover:bg-brand/20",
+                          isTarget && "bg-brand/20 ring-2 ring-brand",
                           isCut && "opacity-50",
                           drag?.entry.path === entry.path && "opacity-40"
                         )}

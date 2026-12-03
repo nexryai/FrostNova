@@ -1,11 +1,12 @@
 import * as React from "react"
 import { toast } from "sonner"
 
+import { ACCENTS } from "@/lib/accent"
 import { api, errorMessage, type Settings } from "@/lib/api"
 
 const DEFAULTS: Settings = {
-  opacity: 1,
   theme: "system",
+  accent: "sky",
   showHidden: false,
   view: "grid",
 }
@@ -53,11 +54,9 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     const root = document.documentElement
     root.classList.remove("light", "dark")
     root.classList.add(resolvedTheme)
-    root.style.setProperty(
-      "--window-alpha",
-      `${Math.round(settings.opacity * 100)}%`
-    )
-  }, [resolvedTheme, settings.opacity])
+    const accent = ACCENTS[settings.accent] ?? ACCENTS.sky
+    root.style.setProperty("--brand", accent[resolvedTheme])
+  }, [resolvedTheme, settings.accent])
 
   const latest = React.useRef(settings)
   React.useEffect(() => {

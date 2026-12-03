@@ -6,6 +6,7 @@
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
+    --color-brand: var(--brand);
     --font-heading: var(--font-sans);
     --font-sans: 'Inter Variable', sans-serif;
     --color-sidebar-ring: var(--sidebar-ring);
@@ -49,6 +50,15 @@
 }
 
 :root {
+    --brand: oklch(0.685 0.169 237.323);
+    --syntax-keyword: oklch(0.5 0.2 300);
+    --syntax-string: oklch(0.52 0.14 150);
+    --syntax-number: oklch(0.55 0.16 50);
+    --syntax-comment: oklch(0.6 0.02 260);
+    --syntax-function: oklch(0.5 0.17 255);
+    --syntax-type: oklch(0.55 0.13 200);
+    --syntax-property: oklch(0.5 0.15 20);
+    --syntax-punctuation: oklch(0.45 0.02 260);
     --background: oklch(1 0 0);
     --foreground: oklch(0.145 0 0);
     --card: oklch(1 0 0);
@@ -84,6 +94,14 @@
 }
 
 .dark {
+    --syntax-keyword: oklch(0.75 0.15 300);
+    --syntax-string: oklch(0.8 0.14 140);
+    --syntax-number: oklch(0.8 0.13 60);
+    --syntax-comment: oklch(0.62 0.02 260);
+    --syntax-function: oklch(0.78 0.12 250);
+    --syntax-type: oklch(0.8 0.11 195);
+    --syntax-property: oklch(0.78 0.12 20);
+    --syntax-punctuation: oklch(0.72 0.02 260);
     --background: oklch(0.145 0 0);
     --foreground: oklch(0.985 0 0);
     --card: oklch(0.205 0 0);
@@ -124,7 +142,10 @@
   html,
   body,
   #root {
-    @apply h-full overflow-hidden bg-transparent;
+    @apply h-full overflow-hidden;
+  }
+  body {
+    @apply bg-background;
   }
   body {
     @apply text-foreground;
@@ -137,22 +158,13 @@
     }
 }
 
-/*
- * The window is transparent. The interface paints its own background with the
- * opacity from the settings, so compositors can blur what shows through.
- */
-@utility app-surface {
-  background-color: color-mix(
-    in oklab,
-    var(--background) var(--window-alpha, 100%),
-    transparent
-  );
-}
-
-@utility app-sidebar {
-  background-color: color-mix(
-    in oklab,
-    var(--sidebar) var(--window-alpha, 100%),
-    transparent
-  );
+/* Drifting light behind the audio player. */
+@keyframes ambient-drift {
+  0%,
+  100% {
+    transform: translate(-12%, -6%) scale(1);
+  }
+  50% {
+    transform: translate(12%, 8%) scale(1.2);
+  }
 }

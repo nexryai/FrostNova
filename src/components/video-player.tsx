@@ -13,7 +13,6 @@ import {
 
 import {
   IconMaximize,
-  IconMusic,
   IconPictureInPicture,
   IconPlayerPause,
   IconPlayerPlay,
@@ -24,12 +23,11 @@ import {
 
 interface VideoPlayerProps {
   src: string
-  audioOnly?: boolean
   onError?: () => void
 }
 
-const VideoPlayer = forwardRef<HTMLVideoElement, VideoPlayerProps>(
-  ({ src, audioOnly = false, onError }, ref) => {
+const VideoPlayer = forwardRef<HTMLMediaElement, VideoPlayerProps>(
+  ({ src, onError }, ref) => {
     const videoRef = useRef<HTMLVideoElement>(null)
     const canvasRef = useRef<HTMLCanvasElement>(null)
     const containerRef = useRef<HTMLDivElement>(null)
@@ -253,7 +251,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, VideoPlayerProps>(
       >
         <canvas
           ref={canvasRef}
-          className={`pointer-events-none fixed inset-0 top-1/2 left-1/2 h-[120%] w-[120%] -translate-x-1/2 -translate-y-1/2 blur-[100px] brightness-[0.6] saturate-[2] transition-opacity duration-1000 ${isAmbientVisible && !audioOnly ? "opacity-70" : "opacity-0"}`}
+          className={`pointer-events-none fixed inset-0 top-1/2 left-1/2 h-[120%] w-[120%] -translate-x-1/2 -translate-y-1/2 blur-[100px] brightness-[0.6] saturate-[2] transition-opacity duration-1000 ${isAmbientVisible ? "opacity-70" : "opacity-0"}`}
         />
 
         <div className="relative z-10 flex h-full w-full items-center justify-center">
@@ -262,19 +260,10 @@ const VideoPlayer = forwardRef<HTMLVideoElement, VideoPlayerProps>(
             src={src}
             autoPlay
             playsInline
-            className={`max-h-full max-w-full cursor-pointer object-contain transition-all ${!isFullWidth ? "rounded-lg" : ""} ${audioOnly ? "hidden" : ""}`}
+            className={`max-h-full max-w-full cursor-pointer object-contain transition-all ${!isFullWidth ? "rounded-lg" : ""}`}
             onClick={togglePlay}
             onError={onError}
           />
-          {audioOnly && (
-            <button
-              type="button"
-              onClick={togglePlay}
-              className="flex size-48 cursor-pointer items-center justify-center rounded-full bg-white/10 text-white transition-colors hover:bg-white/20"
-            >
-              <IconMusic size={96} stroke={1.25} />
-            </button>
-          )}
         </div>
         {/* Custom Controls */}
         <div

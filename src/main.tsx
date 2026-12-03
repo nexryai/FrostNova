@@ -10,7 +10,9 @@ import { TooltipProvider } from "@/components/ui/tooltip"
 // Replace the webview's own menu, which offers reload and navigation.
 document.addEventListener("contextmenu", (event) => {
   const target = event.target as Element | null
-  if (!target?.closest("input, textarea")) event.preventDefault()
+  if (!target?.closest("input, textarea, [contenteditable='true']")) {
+    event.preventDefault()
+  }
 })
 
 createRoot(document.getElementById("root")!).render(

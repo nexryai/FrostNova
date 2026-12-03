@@ -34,11 +34,42 @@ export interface Launch {
 export type Theme = "system" | "light" | "dark"
 export type View = "grid" | "list"
 
+export type Accent =
+  | "sky"
+  | "blue"
+  | "violet"
+  | "pink"
+  | "rose"
+  | "orange"
+  | "amber"
+  | "green"
+  | "teal"
+  | "slate"
+
 export interface Settings {
-  opacity: number
   theme: Theme
+  accent: Accent
   showHidden: boolean
   view: View
+}
+
+export interface AppInfo {
+  id: string
+  name: string
+  terminal: boolean
+}
+
+export interface AppChoices {
+  mime: string
+  default: string | null
+  recommended: AppInfo[]
+  others: AppInfo[]
+}
+
+export interface TextFile {
+  content: string
+  modified: number | null
+  readOnly: boolean
 }
 
 export const api = {
@@ -56,6 +87,14 @@ export const api = {
   renameEntry: (path: string, name: string) =>
     invoke<void>("rename_entry", { path, name }),
   trashEntry: (path: string) => invoke<void>("trash_entry", { path }),
+  deleteEntry: (path: string) => invoke<void>("delete_entry", { path }),
+  applicationsFor: (path: string) =>
+    invoke<AppChoices>("applications_for", { path }),
+  openWith: (id: string, path: string) =>
+    invoke<void>("open_with", { id, path }),
+  readText: (path: string) => invoke<TextFile | null>("read_text", { path }),
+  writeText: (path: string, content: string, expected: number | null) =>
+    invoke<number | null>("write_text", { path, content, expected }),
   transferEntries: (
     sources: string[],
     directory: string,

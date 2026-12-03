@@ -28,7 +28,7 @@ function iconFor(entry: Entry): { icon: Icon; tone: string } {
   if (entry.directory) {
     return {
       icon: entry.symlink ? IconFolderSymlink : IconFolder,
-      tone: "text-sky-500 dark:text-sky-400",
+      tone: "text-brand",
     }
   }
   switch (entry.kind) {

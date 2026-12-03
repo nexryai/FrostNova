@@ -113,7 +113,7 @@ export default function PhotoViewer({
   }, [onStep])
 
   return (
-    <div className="flex h-full flex-col app-surface">
+    <div className="flex h-full flex-col bg-background">
       <header
         data-tauri-drag-region
         className="flex h-12 shrink-0 items-center gap-1 border-b px-2"

@@ -1,4 +1,9 @@
-import { IconDeviceDesktop, IconMoon, IconSun } from "@tabler/icons-react"
+import {
+  IconCheck,
+  IconDeviceDesktop,
+  IconMoon,
+  IconSun,
+} from "@tabler/icons-react"
 
 import { useSettings } from "@/components/settings-provider"
 import {
@@ -10,20 +15,19 @@ import {
 } from "@/components/ui/dialog"
 import { Label } from "@/components/ui/label"
 import { Separator } from "@/components/ui/separator"
-import { Slider } from "@/components/ui/slider"
 import { Switch } from "@/components/ui/switch"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
-import type { Theme } from "@/lib/api"
-
-const MIN_OPACITY = 30
-
-function percent(value: number | readonly number[]) {
-  return Array.isArray(value) ? (value as number[])[0] : (value as number)
-}
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
+import { ACCENTS } from "@/lib/accent"
+import type { Accent, Theme } from "@/lib/api"
+import { cn } from "@/lib/utils"
 
 export function SettingsDialog({ onClose }: { onClose: () => void }) {
-  const { settings, update } = useSettings()
-  const opacity = Math.round(settings.opacity * 100)
+  const { settings, update, resolvedTheme } = useSettings()
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
@@ -31,37 +35,10 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
         <DialogHeader>
           <DialogTitle>Settings</DialogTitle>
           <DialogDescription>
-            Adjust the window background and the file view.
+            Adjust the appearance and the file view.
           </DialogDescription>
         </DialogHeader>
         <div className="grid gap-5">
-          <div className="grid gap-3">
-            <div className="flex items-center justify-between">
-              <Label htmlFor="opacity">Window opacity</Label>
-              <span className="text-xs text-muted-foreground tabular-nums">
-                {opacity}%
-              </span>
-            </div>
-            <Slider
-              id="opacity"
-              min={MIN_OPACITY}
-              max={100}
-              step={1}
-              value={[opacity]}
-              onValueChange={(value) =>
-                update({ opacity: percent(value) / 100 }, false)
-              }
-              onValueCommitted={(value) =>
-                update({ opacity: percent(value) / 100 })
-              }
-            />
-            <p className="text-xs leading-relaxed text-muted-foreground">
-              Below 100%, the desktop shows through the window background. To
-              blur it, enable blur in SwayFX, Hyprland or MangoWM for the app ID{" "}
-              <code className="font-mono">me.nexryai.frostnova</code>.
-            </p>
-          </div>
-          <Separator />
           <div className="flex items-center justify-between gap-4">
             <Label>Theme</Label>
             <ToggleGroup
@@ -87,6 +64,55 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
               </ToggleGroupItem>
             </ToggleGroup>
           </div>
+          <div className="grid gap-3">
+            <div className="flex items-center justify-between">
+              <Label>Accent color</Label>
+              <span className="text-xs text-muted-foreground">
+                {ACCENTS[settings.accent].label}
+              </span>
+            </div>
+            <ToggleGroup
+              aria-label="Accent color"
+              className="flex-wrap"
+              value={[settings.accent]}
+              onValueChange={(value) => {
+                const accent = value[0] as Accent | undefined
+                if (accent) update({ accent })
+              }}
+            >
+              {(Object.keys(ACCENTS) as Accent[]).map((accent) => (
+                <Tooltip key={accent}>
+                  <TooltipTrigger
+                    render={
+                      <ToggleGroupItem
+                        value={accent}
+                        aria-label={ACCENTS[accent].label}
+                        className="size-8 rounded-full p-0"
+                      />
+                    }
+                  >
+                    <span
+                      className={cn(
+                        "flex size-5 items-center justify-center rounded-full text-white ring-offset-2 ring-offset-background transition-shadow",
+                        settings.accent === accent &&
+                          "ring-2 ring-foreground/60"
+                      )}
+                      style={{ background: ACCENTS[accent][resolvedTheme] }}
+                    >
+                      {settings.accent === accent && (
+                        <IconCheck className="size-3!" stroke={3} />
+                      )}
+                    </span>
+                  </TooltipTrigger>
+                  <TooltipContent>{ACCENTS[accent].label}</TooltipContent>
+                </Tooltip>
+              ))}
+            </ToggleGroup>
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              Used for folders, the selection and other highlights.
+            </p>
+          </div>
+          <Separator />
           <div className="flex items-center justify-between gap-4">
             <Label htmlFor="hidden-files">Show hidden files</Label>
             <Switch
