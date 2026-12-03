@@ -6,8 +6,8 @@ license = "MIT"
 
 [features]
 default = ["gui"]
-gui = ["dep:gtk"]
-decoder = ["dep:image", "dep:landlock"]
+gui = ["dep:gtk", "dep:rustix", "dep:tempfile"]
+decoder = ["dep:image", "dep:landlock", "dep:tar", "dep:zip", "dep:flate2", "dep:bzip2", "dep:lzma-rust2", "dep:zstd"]
 
 [[bin]]
 name = "sway-finder"
@@ -24,3 +24,11 @@ gtk = { package = "gtk4", version = "0.10", optional = true, features = ["v4_8"]
 image = { version = "0.25", optional = true, default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "tiff", "ico"] }
 landlock = { version = "0.4", optional = true }
 libc = "0.2"
+rustix = { version = "1", optional = true, features = ["fs"] }
+tempfile = { version = "3", optional = true }
+tar = { version = "0.4", optional = true, default-features = false }
+zip = { version = "4", optional = true, default-features = false, features = ["deflate"] }
+flate2 = { version = "1", optional = true }
+bzip2 = { version = "0.6", optional = true }
+lzma-rust2 = { version = "0.16", optional = true, default-features = false, features = ["std", "xz"] }
+zstd = { version = "0.13", optional = true }

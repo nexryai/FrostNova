@@ -13,7 +13,7 @@ use std::{
     process::Command,
 };
 
-fn restrict(decoder: Option<&Path>) -> Result<(), Box<dyn Error>> {
+fn restrict(decoder: Option<&Path>, output: Option<&Path>) -> Result<(), Box<dyn Error>> {
     let abi = ABI::V6;
     let mut rules = Ruleset::default()
         .set_compatibility(CompatLevel::HardRequirement)
@@ -25,6 +25,12 @@ fn restrict(decoder: Option<&Path>) -> Result<(), Box<dyn Error>> {
         rules = rules.add_rule(PathBeneath::new(
             PathFd::new(path)?,
             AccessFs::ReadFile | AccessFs::Execute,
+        ))?;
+    }
+    if let Some(path) = output {
+        rules = rules.add_rule(PathBeneath::new(
+            PathFd::new(path)?,
+            AccessFs::WriteFile | AccessFs::ReadDir | AccessFs::MakeDir | AccessFs::MakeReg,
         ))?;
     }
     if rules.restrict_self()?.ruleset != RulesetStatus::FullyEnforced {
@@ -91,8 +97,17 @@ pub fn run(mode: &str) -> Result<(), Box<dyn Error>> {
     if unsafe { libc::syscall(libc::SYS_close_range, 3u32, u32::MAX, 0u32) } != 0 {
         return Err(io::Error::last_os_error().into());
     }
+    if mode == "archive" {
+        let mut args = std::env::args_os().skip(2);
+        let directory = args.next().ok_or("Missing extraction directory")?;
+        let name = args.next().ok_or("Missing archive filename")?;
+        let directory = Path::new(&directory);
+        restrict(None, Some(directory))?;
+        let input = unsafe { <File as std::os::fd::FromRawFd>::from_raw_fd(0) };
+        return crate::unpack::extract(input, directory, &name);
+    }
     if mode == "image" {
-        restrict(None)?;
+        restrict(None, None)?;
         let input = unsafe { <File as std::os::fd::FromRawFd>::from_raw_fd(0) };
         let mut reader = ImageReader::new(BufReader::new(input)).with_guessed_format()?;
         let mut limits = Limits::default();
@@ -159,6 +174,6 @@ pub fn run(mode: &str) -> Result<(), Box<dyn Error>> {
         }
         _ => return Err("Unknown decoder mode".into()),
     }
-    restrict(Some(&decoder))?;
+    restrict(Some(&decoder), None)?;
     Err(command.exec().into())
 }

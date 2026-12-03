@@ -1,3 +1,5 @@
+mod archive;
+mod archive_name;
 mod decode;
 mod preview;
 mod protocol;

@@ -280,8 +280,8 @@ pub fn open(app: &gtk::Application, requested: Option<&Path>) {
 
     connect(&browser, &browser.back, |browser| browser.step(-1));
     connect(&browser, &browser.forward, |browser| browser.step(1));
-    connect(&browser, &browser.up, Browser::parent);
-    connect(&browser, &close_preview, Browser::close_preview);
+    connect(&browser, &browser.up, |browser| browser.parent());
+    connect(&browser, &close_preview, |browser| browser.close_preview());
     connect(&browser, &previous_photo, |browser| {
         browser.adjacent_photo(-1)
     });
@@ -480,7 +480,7 @@ impl Browser {
         self.store.splice(0, 0, &items);
     }
 
-    fn activate_position(&self, position: u32) {
+    fn activate_position(self: &Rc<Self>, position: u32) {
         if let Some(object) = self
             .selection
             .item(position)
@@ -490,12 +490,18 @@ impl Browser {
         }
     }
 
-    fn activate(&self, path: &Path) {
+    fn activate(self: &Rc<Self>, path: &Path) {
         if path.is_dir() {
             self.visit(path.to_owned());
         } else if !path.is_file() {
             self.message
                 .set_text("This item is unavailable or is not a regular file");
+        } else if path
+            .file_name()
+            .and_then(crate::archive_name::split)
+            .is_some()
+        {
+            self.extract_archive(path.to_owned());
         } else if let Some(kind) = preview::kind(path) {
             self.title
                 .set_text(&path.file_name().unwrap_or_default().to_string_lossy());
@@ -524,13 +530,51 @@ impl Browser {
         }
     }
 
+    fn extract_archive(self: &Rc<Self>, path: PathBuf) {
+        if self.transferring.replace(true) {
+            return;
+        }
+        let directory = self.current();
+        self.message.set_text("Extracting…");
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let result = crate::archive::extract(&path, &directory);
+            let _ = sender.send((directory, result));
+        });
+
+        let weak = Rc::downgrade(self);
+        glib::timeout_add_local(std::time::Duration::from_millis(80), move || {
+            let Some(browser) = weak.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            match receiver.try_recv() {
+                Ok((directory, result)) => {
+                    if browser.current() == directory {
+                        browser.refresh();
+                    }
+                    if let Err(error) = result {
+                        browser
+                            .message
+                            .set_text(&format!("Extraction failed: {error}"));
+                    }
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => return glib::ControlFlow::Continue,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    browser.message.set_text("Extraction interrupted");
+                }
+            }
+            browser.transferring.set(false);
+            glib::ControlFlow::Break
+        });
+    }
+
     fn close_preview(&self) {
         self.preview.stop();
         self.image_path.replace(None);
         self.stack.set_visible_child_name("files");
     }
 
-    fn adjacent_photo(&self, delta: isize) {
+    fn adjacent_photo(self: &Rc<Self>, delta: isize) {
         let images: Vec<_> = self
             .store
             .iter::<glib::BoxedAnyObject>()
@@ -1030,7 +1074,7 @@ fn button(icon: &str, tip: &str) -> gtk::Button {
         .build()
 }
 
-fn connect(browser: &Rc<Browser>, button: &gtk::Button, callback: impl Fn(&Browser) + 'static) {
+fn connect(browser: &Rc<Browser>, button: &gtk::Button, callback: impl Fn(&Rc<Browser>) + 'static) {
     let weak = Rc::downgrade(browser);
     button.connect_clicked(move |_| {
         if let Some(browser) = weak.upgrade() {

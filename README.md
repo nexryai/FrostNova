@@ -8,7 +8,11 @@ Drag an item onto a folder or a sidebar destination to move it within the
 window. Hold Ctrl to copy. Drop an item back into its current folder to cancel
 the operation. Drops from another application
 copy local files into the target folder. Right-click an item or the empty
-area for available actions.
+area for available actions. Double-click a ZIP, TAR, or compressed TAR archive
+to extract it into a new folder in the current directory. The folder uses the
+archive name without its extension, so `backup.tar.gz` becomes `backup/`.
+Existing files and folders are left untouched. Standalone gzip, bzip2, XZ, and
+Zstandard files extract to a folder containing the decompressed file.
 
 ## Build and launch
 
@@ -65,11 +69,12 @@ window.finder.transparent {
 
 ## Decoder isolation
 
-Photo and media previews require Landlock ABI 6. The browser passes only a
-read-only file descriptor to a fresh decoder process. The decoder closes extra
-descriptors and enforces Landlock before processing input. It also limits
-memory and blocks socket creation with seccomp. The browser receives bounded
-RGBA frames. Audio playback forwards raw PCM to `paplay`.
+Photo and media previews and archive extraction require Landlock ABI 6.
+The browser passes the input as a read-only file descriptor to a fresh decoder
+process. The decoder closes extra descriptors, enforces Landlock, limits
+memory, and blocks socket creation with seccomp. For archive extraction, it
+can write to a temporary output folder. The browser receives bounded RGBA
+frames from the photo and video decoder. Audio playback forwards raw PCM to `paplay`.
 
 Photo previews support PNG, JPEG, WebP, GIF, BMP, TIFF, and ICO. Animated
 photos show their first frame. Playback supports common MP4, WebM, Matroska,
