@@ -1,0 +1,431 @@
+// The player interface comes from twilight-cloud's VideoPlayer component
+// (https://github.com/nexryai/twilight-cloud). A canvas fed by the sandboxed
+// decoder replaces the <video> element and Shaka Player.
+import type React from "react"
+import { useEffect, useRef, useState } from "react"
+
+import {
+  IconMaximize,
+  IconMusic,
+  IconPictureInPicture,
+  IconPlayerPause,
+  IconPlayerPlay,
+  IconSettings,
+  IconVolume,
+  IconVolumeOff,
+} from "@tabler/icons-react"
+
+import type { MediaEngine } from "@/lib/media-engine"
+
+interface VideoPlayerProps {
+  engine: MediaEngine
+}
+
+const VideoPlayer = ({ engine }: VideoPlayerProps) => {
+  const videoRef = useRef<HTMLCanvasElement>(null)
+  const canvasRef = useRef<HTMLCanvasElement>(null)
+  const containerRef = useRef<HTMLDivElement>(null)
+  const pipRef = useRef<HTMLVideoElement>(null)
+  const controlsTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  const [isAmbientVisible, setIsAmbientVisible] = useState(false)
+  const [isPlaying, setIsPlaying] = useState(!engine.paused)
+  const [currentTime, setCurrentTime] = useState(0)
+  const [duration, setDuration] = useState(engine.duration)
+  const [volume, setVolume] = useState(engine.volume)
+  const [isMuted, setIsMuted] = useState(engine.muted)
+  const [playbackRate, setPlaybackRate] = useState(1)
+  const [showSpeedMenu, setShowSpeedMenu] = useState(false)
+  const [showControls, setShowControls] = useState(true)
+  const [buffered, setBuffered] = useState(0)
+  const [isFullWidth, setIsFullWidth] = useState(false)
+  const [displaySize, setDisplaySize] = useState<{
+    width: number
+    height: number
+  } | null>(null)
+  const hasVideo = engine.info.video !== null
+  const pipSupported =
+    hasVideo &&
+    document.pictureInPictureEnabled === true &&
+    "captureStream" in HTMLCanvasElement.prototype
+
+  useEffect(() => {
+    if (!videoRef.current || !canvasRef.current) return
+
+    const video = videoRef.current
+    const canvas = canvasRef.current
+    const ctx = canvas.getContext("2d", { alpha: false })
+    let animationFrameId: number
+
+    engine.attach(video)
+
+    const updateAmbient = () => {
+      if (ctx && !engine.paused && !engine.ended) {
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height)
+      }
+      animationFrameId = requestAnimationFrame(updateAmbient)
+    }
+
+    const handleShow = () => setIsAmbientVisible(true)
+    const handleHide = () => setIsAmbientVisible(false)
+
+    engine.addEventListener("playing", handleShow)
+    engine.addEventListener("canplay", handleShow)
+    engine.addEventListener("waiting", handleHide)
+
+    canvas.width = 64
+    canvas.height = 36
+    updateAmbient()
+
+    return () => {
+      cancelAnimationFrame(animationFrameId)
+      engine.removeEventListener("playing", handleShow)
+      engine.removeEventListener("canplay", handleShow)
+      engine.removeEventListener("waiting", handleHide)
+      engine.attach(null)
+    }
+  }, [engine])
+
+  useEffect(() => {
+    const video = engine
+
+    const handlePlay = () => setIsPlaying(true)
+    const handlePause = () => setIsPlaying(false)
+    const handleTimeUpdate = () => setCurrentTime(video.currentTime)
+    const handleDurationChange = () => setDuration(video.duration)
+    const handleVolumeChange = () => {
+      setVolume(video.volume)
+      setIsMuted(video.muted)
+    }
+    const handleProgress = () => {
+      setBuffered(video.buffered)
+    }
+
+    video.addEventListener("play", handlePlay)
+    video.addEventListener("pause", handlePause)
+    video.addEventListener("timeupdate", handleTimeUpdate)
+    video.addEventListener("durationchange", handleDurationChange)
+    video.addEventListener("volumechange", handleVolumeChange)
+    video.addEventListener("progress", handleProgress)
+
+    return () => {
+      video.removeEventListener("play", handlePlay)
+      video.removeEventListener("pause", handlePause)
+      video.removeEventListener("timeupdate", handleTimeUpdate)
+      video.removeEventListener("durationchange", handleDurationChange)
+      video.removeEventListener("volumechange", handleVolumeChange)
+      video.removeEventListener("progress", handleProgress)
+    }
+  }, [engine])
+
+  useEffect(() => {
+    const video = videoRef.current
+    const frame = video?.parentElement
+    const size = engine.info.video
+    if (!video || !frame || !size) return
+
+    // A canvas keeps its decoded size, so scale it like a <video> element.
+    const fit = () => {
+      const bounds = frame.getBoundingClientRect()
+      const scale = Math.min(
+        bounds.width / size.width,
+        bounds.height / size.height
+      )
+      setDisplaySize({
+        width: Math.max(1, Math.floor(size.width * scale)),
+        height: Math.max(1, Math.floor(size.height * scale)),
+      })
+    }
+
+    const observer = new ResizeObserver(fit)
+    observer.observe(frame)
+    fit()
+
+    return () => observer.disconnect()
+  }, [engine])
+
+  useEffect(() => {
+    const video = videoRef.current
+    if (!video) return
+
+    const checkWidth = () => {
+      const videoWidth = video.getBoundingClientRect().width
+      const windowWidth = window.innerWidth
+      setIsFullWidth(Math.abs(videoWidth - windowWidth) < 16)
+    }
+
+    const observer = new ResizeObserver(checkWidth)
+    observer.observe(video)
+    window.addEventListener("resize", checkWidth)
+
+    checkWidth()
+
+    return () => {
+      observer.disconnect()
+      window.removeEventListener("resize", checkWidth)
+    }
+  }, [])
+
+  const togglePlay = () => {
+    const video = engine
+    if (video.paused) {
+      video.play()
+    } else {
+      video.pause()
+    }
+  }
+
+  const handleSeek = (e: React.MouseEvent<HTMLDivElement>) => {
+    const video = engine
+    if (!Number.isFinite(video.duration)) return
+    const rect = e.currentTarget.getBoundingClientRect()
+    const pos = (e.clientX - rect.left) / rect.width
+    video.seek(pos * video.duration)
+  }
+
+  const handleVolumeChange = (e: React.MouseEvent<HTMLDivElement>) => {
+    const video = engine
+    const rect = e.currentTarget.getBoundingClientRect()
+    const pos = (e.clientX - rect.left) / rect.width
+    video.setVolume(Math.max(0, Math.min(1, pos)))
+    if (video.volume > 0) video.setMuted(false)
+  }
+
+  const toggleMute = () => {
+    const video = engine
+    video.setMuted(!video.muted)
+  }
+
+  const changePlaybackRate = (rate: number) => {
+    const video = engine
+    video.setPlaybackRate(rate)
+    setPlaybackRate(rate)
+    setShowSpeedMenu(false)
+  }
+
+  const togglePiP = async () => {
+    const video = videoRef.current
+    const pip = pipRef.current
+    if (!video || !pip) return
+    try {
+      if (document.pictureInPictureElement) {
+        await document.exitPictureInPicture()
+      } else {
+        pip.srcObject = video.captureStream()
+        await pip.play()
+        await pip.requestPictureInPicture()
+      }
+    } catch (e) {
+      console.error("PiP Error:", e)
+    }
+  }
+
+  const toggleFullscreen = async () => {
+    const container = containerRef.current
+    if (!container) return
+    try {
+      if (!document.fullscreenElement) {
+        await container.requestFullscreen()
+      } else {
+        await document.exitFullscreen()
+      }
+    } catch (e) {
+      console.error("Fullscreen Error:", e)
+    }
+  }
+
+  const formatTime = (time: number) => {
+    const hours = Math.floor(time / 3600)
+    const minutes = Math.floor((time % 3600) / 60)
+    const seconds = Math.floor(time % 60)
+    if (hours > 0) {
+      return `${hours}:${minutes.toString().padStart(2, "0")}:${seconds.toString().padStart(2, "0")}`
+    }
+    return `${minutes}:${seconds.toString().padStart(2, "0")}`
+  }
+
+  const handleMouseMove = () => {
+    setShowControls(true)
+    if (controlsTimeoutRef.current) {
+      clearTimeout(controlsTimeoutRef.current)
+    }
+    controlsTimeoutRef.current = setTimeout(() => {
+      if (isPlaying) setShowControls(false)
+    }, 1000)
+  }
+
+  const handleMouseLeave = () => {
+    if (controlsTimeoutRef.current) {
+      clearTimeout(controlsTimeoutRef.current)
+    }
+    if (isPlaying) {
+      controlsTimeoutRef.current = setTimeout(() => {
+        setShowControls(false)
+      }, 1000)
+    }
+  }
+
+  const speedOptions = [0.5, 0.75, 1, 1.25, 1.5, 2]
+
+  return (
+    <div
+      ref={containerRef}
+      className="group relative mx-auto aspect-video h-full max-w-full overflow-hidden bg-black pb-8"
+      onMouseMove={handleMouseMove}
+      onMouseLeave={handleMouseLeave}
+    >
+      <canvas
+        ref={canvasRef}
+        className={`pointer-events-none fixed inset-0 top-1/2 left-1/2 h-[120%] w-[120%] -translate-x-1/2 -translate-y-1/2 blur-[100px] brightness-[0.6] saturate-[2] transition-opacity duration-1000 ${isAmbientVisible && hasVideo ? "opacity-70" : "opacity-0"}`}
+      />
+
+      <div className="relative z-10 flex h-full w-full items-center justify-center">
+        <canvas
+          ref={videoRef}
+          className={`max-h-full max-w-full cursor-pointer object-contain transition-all ${!isFullWidth ? "rounded-lg" : ""} ${hasVideo ? "" : "hidden"}`}
+          style={displaySize ?? undefined}
+          onClick={togglePlay}
+        />
+        {!hasVideo && (
+          <button
+            type="button"
+            onClick={togglePlay}
+            className="flex size-48 cursor-pointer items-center justify-center rounded-full bg-white/10 text-white transition-colors hover:bg-white/20"
+          >
+            <IconMusic size={96} stroke={1.25} />
+          </button>
+        )}
+        {pipSupported && <video ref={pipRef} className="hidden" muted />}
+      </div>
+      {/* Custom Controls */}
+      <div
+        className={`fixed right-0 bottom-0 left-0 z-20 bg-linear-to-t from-black/90 via-black/60 to-transparent p-4 transition-opacity duration-300 ${showControls ? "opacity-100" : "opacity-0"}`}
+      >
+        {/* Progress Bar */}
+        <div className="mb-4">
+          <div
+            className="group/progress relative h-1.5 cursor-pointer rounded-full bg-white/20"
+            onClick={handleSeek}
+          >
+            {/* Buffered */}
+            <div
+              className="absolute h-full rounded-full bg-white/30"
+              style={{ width: `${(buffered / duration) * 100}%` }}
+            />
+            {/* Progress */}
+            <div
+              className="absolute h-full rounded-full bg-white"
+              style={{ width: `${(currentTime / duration) * 100}%` }}
+            />
+            {/* Thumb */}
+            <div
+              className="absolute top-1/2 h-3 w-3 -translate-y-1/2 rounded-full bg-white opacity-0 shadow-lg transition-opacity group-hover/progress:opacity-100"
+              style={{
+                left: `${(currentTime / duration) * 100}%`,
+                marginLeft: "-6px",
+              }}
+            />
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between">
+          {/* Left Controls */}
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={togglePlay}
+              className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 transition-colors hover:bg-white/20"
+            >
+              {isPlaying ? (
+                <IconPlayerPause size={20} className="text-white" />
+              ) : (
+                <IconPlayerPlay size={20} className="text-white" />
+              )}
+            </button>
+
+            {/* Volume */}
+            <div className="group/volume flex items-center gap-2">
+              <button
+                type="button"
+                onClick={toggleMute}
+                className="flex h-8 w-8 items-center justify-center rounded-full transition-colors hover:bg-white/10"
+              >
+                {isMuted || volume === 0 ? (
+                  <IconVolumeOff size={18} className="text-white" />
+                ) : (
+                  <IconVolume size={18} className="text-white" />
+                )}
+              </button>
+              <div className="w-0 overflow-hidden transition-all duration-300 group-hover/volume:w-20">
+                <div
+                  className="relative h-1 cursor-pointer rounded-full bg-white/20"
+                  onClick={handleVolumeChange}
+                >
+                  <div
+                    className="absolute h-full rounded-full bg-white"
+                    style={{ width: `${isMuted ? 0 : volume * 100}%` }}
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Time */}
+            <span className="text-sm font-medium text-white">
+              {formatTime(currentTime)} / {formatTime(duration)}
+            </span>
+          </div>
+
+          {/* Right Controls */}
+          <div className="flex items-center gap-2">
+            {/* Speed */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setShowSpeedMenu(!showSpeedMenu)}
+                className="flex h-8 w-8 items-center justify-center rounded-full transition-colors hover:bg-white/10"
+              >
+                <IconSettings size={18} className="text-white" />
+              </button>
+              {showSpeedMenu && (
+                <div className="absolute right-0 bottom-full mb-2 w-32 overflow-hidden rounded-lg bg-gray-800/50 shadow-xl backdrop-blur-sm">
+                  {speedOptions.map((speed) => (
+                    <button
+                      type="button"
+                      key={speed}
+                      onClick={() => changePlaybackRate(speed)}
+                      className={`block w-full px-4 py-2 text-left text-sm transition-colors hover:bg-white/10 ${playbackRate === speed ? "font-bold text-white" : "text-gray-200"}`}
+                    >
+                      {speed}x
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* PiP */}
+            <button
+              type="button"
+              onClick={togglePiP}
+              disabled={!pipSupported}
+              className="flex h-8 w-8 items-center justify-center rounded-full transition-colors hover:bg-white/10 disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent"
+            >
+              <IconPictureInPicture size={18} className="text-white" />
+            </button>
+
+            {/* Fullscreen */}
+            <button
+              type="button"
+              onClick={toggleFullscreen}
+              className="flex h-8 w-8 items-center justify-center rounded-full transition-colors hover:bg-white/10"
+            >
+              <IconMaximize size={18} className="text-white" />
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+VideoPlayer.displayName = "VideoPlayer"
+export default VideoPlayer
