@@ -1,3 +1,7 @@
 .git
 target
 dist
+out
+node_modules
+.pnpm-store
+src-tauri/gen
