@@ -19,8 +19,8 @@ RUN ./configure --disable-everything --disable-autodetect --disable-network \
       --enable-decoder=h264,hevc,av1,vp8,vp9,mpeg4,mpeg2video,theora,mjpeg,aac,mp3,flac,opus,vorbis,pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le \
       --enable-parser=h264,hevc,av1,aac,mpegaudio,vp8,vp9,mpeg4video,mpegvideo,opus \
       --enable-muxer=rawvideo,pcm_s16le --enable-encoder=rawvideo,pcm_s16le \
-      --enable-filter=scale,pad,fps,format,aformat,aresample,null,anull,transpose,hflip,vflip \
-    && make -j 6 ffmpeg && install -Dm755 ffmpeg /out/sway-finder-ffmpeg
+      --enable-filter=scale,pad,fps,format,aformat,aresample,atempo,null,anull,transpose,hflip,vflip \
+    && make -j 6 ffmpeg && install -Dm755 ffmpeg /out/frostnova-ffmpeg
 FROM scratch
-COPY --from=decoder /out/sway-finder-ffmpeg /
+COPY --from=decoder /out/frostnova-ffmpeg /
 COPY --from=decoder /src/ffmpeg-9.1/COPYING.LGPLv2.1 /FFmpeg-LGPL-2.1.txt

@@ -1,4 +1,7 @@
-use crate::protocol::{HEIGHT, MAX_IMAGE_SIDE, WIDTH};
+use frostnova_common::protocol::{
+    AUDIO_CHANNELS, AUDIO_RATE, MAX_IMAGE_SIDE, MAX_RATE, MAX_START, MIN_RATE, VIDEO_FPS,
+    valid_video_size,
+};
 use image::{ImageReader, Limits, imageops::FilterType};
 use landlock::{
     ABI, Access, AccessFs, AccessNet, CompatLevel, Compatible, PathBeneath, PathFd, Ruleset,
@@ -130,16 +133,14 @@ pub fn run(mode: &str) -> Result<(), Box<dyn Error>> {
         return Ok(());
     }
 
-    let decoder = std::env::current_exe()?.with_file_name("sway-finder-ffmpeg");
+    let decoder = std::env::current_exe()?.with_file_name("frostnova-ffmpeg");
     if !decoder.is_file() {
-        return Err("The bundled sway-finder-ffmpeg decoder is missing".into());
+        return Err("The bundled frostnova-ffmpeg decoder is missing".into());
     }
     let mut command = Command::new(&decoder);
     command.args([
         "-hide_banner",
         "-nostdin",
-        "-loglevel",
-        "error",
         "-max_alloc",
         "134217728",
         "-filter_threads",
@@ -149,26 +150,53 @@ pub fn run(mode: &str) -> Result<(), Box<dyn Error>> {
         "-protocol_whitelist",
         "fd,pipe",
     ]);
-    if mode != "poster" {
-        command.args(["-readrate", "1"]);
-    }
-    command.args(["-fd", "0", "-i", "fd:"]);
-    match mode {
-        "video" | "poster" => {
-            let filter = format!(
-                "scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=decrease,pad={WIDTH}:{HEIGHT}:(ow-iw)/2:(oh-ih)/2,fps=24"
-            );
-            command.args(["-map", "0:v:0", "-an", "-sn", "-dn", "-vf", &filter]);
-            if mode == "poster" {
-                command.args(["-frames:v", "1"]);
+    // Every argument after the mode is a number, which keeps the window
+    // process from passing arbitrary options to FFmpeg.
+    let numbers = std::env::args()
+        .skip(2)
+        .map(|value| value.parse::<f64>().ok().filter(|value| value.is_finite()))
+        .collect::<Option<Vec<_>>>()
+        .ok_or("Invalid decoder argument")?;
+    match (mode, numbers.as_slice()) {
+        ("probe", []) => {
+            // FFmpeg describes the input on stderr and exits without an output.
+            command.args(["-loglevel", "info", "-fd", "0", "-i", "fd:"]);
+        }
+        ("video", &[start, width, height]) => {
+            let start = start_position(start)?;
+            let (width, height) = (width as u32, height as u32);
+            if f64::from(width) != numbers[1]
+                || f64::from(height) != numbers[2]
+                || !valid_video_size(width, height)
+            {
+                return Err("Invalid video frame size".into());
             }
+            let filter = format!(
+                "scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,fps={VIDEO_FPS}"
+            );
+            command.args(["-loglevel", "error", "-ss", &start, "-fd", "0", "-i", "fd:"]);
+            command.args(["-map", "0:v:0", "-an", "-sn", "-dn", "-vf", &filter]);
             command.args([
                 "-threads", "1", "-pix_fmt", "rgba", "-f", "rawvideo", "pipe:1",
             ]);
         }
-        "audio" => {
+        ("audio", &[start, rate]) => {
+            let start = start_position(start)?;
+            if !(MIN_RATE..=MAX_RATE).contains(&rate) {
+                return Err("Invalid playback rate".into());
+            }
+            command.args(["-loglevel", "error", "-ss", &start, "-fd", "0", "-i", "fd:"]);
+            command.args(["-map", "0:a:0", "-vn", "-sn", "-dn"]);
+            if rate != 1.0 {
+                command.args(["-af", &format!("atempo={rate:.3}")]);
+            }
             command.args([
-                "-map", "0:a:0", "-vn", "-sn", "-dn", "-ac", "2", "-ar", "48000", "-f", "s16le",
+                "-ac",
+                &AUDIO_CHANNELS.to_string(),
+                "-ar",
+                &AUDIO_RATE.to_string(),
+                "-f",
+                "s16le",
                 "pipe:1",
             ]);
         }
@@ -176,4 +204,11 @@ pub fn run(mode: &str) -> Result<(), Box<dyn Error>> {
     }
     restrict(Some(&decoder), None)?;
     Err(command.exec().into())
+}
+
+fn start_position(start: f64) -> Result<String, Box<dyn Error>> {
+    if !(0.0..=MAX_START).contains(&start) {
+        return Err("Invalid start position".into());
+    }
+    Ok(format!("{start:.3}"))
 }

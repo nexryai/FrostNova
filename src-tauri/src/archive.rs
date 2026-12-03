@@ -1,10 +1,11 @@
 use std::{io, path::Path};
 
+/// Extracts `path` into a new folder in `directory` through the sandboxed decoder.
 pub fn extract(path: &Path, directory: &Path) -> io::Result<()> {
     let name = path
         .file_name()
         .ok_or_else(|| io::Error::other("Missing filename"))?;
-    let (stem, _) = crate::archive_name::split(name)
+    let (stem, _) = frostnova_common::archive_name::split(name)
         .ok_or_else(|| io::Error::other("Unsupported archive format"))?;
     let destination = directory.join(stem);
     if destination.symlink_metadata().is_ok() {
@@ -15,7 +16,7 @@ pub fn extract(path: &Path, directory: &Path) -> io::Result<()> {
     }
 
     let staging = tempfile::Builder::new()
-        .prefix(".sway-finder-")
+        .prefix(".frostnova-")
         .tempdir_in(directory)?;
     let output = crate::decode::child(path, "archive")?
         .arg(staging.path())
