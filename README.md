@@ -147,6 +147,8 @@ modification time, permissions, and ownership. The `file` utility improves MIME
 detection. `ffprobe` adds codecs and stream details for audio and video,
 and codecs, pixel formats, and dimensions for supported images. On Fedora,
 install `file` and `ffmpeg-free` for this metadata.
+Properties also calculates MD5, SHA-256, and SHA-512 in the background and
+offers a copy button for each checksum.
 
 XDG user directories have dedicated icons. The configured Downloads directory
 lists files and directories together, newest added first, with sections such

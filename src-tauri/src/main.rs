@@ -1,6 +1,7 @@
 mod apps;
 mod archive;
 mod archive_name;
+mod checksums;
 mod files;
 mod launcher;
 mod network_drives;
@@ -144,6 +145,7 @@ fn main() -> ExitCode {
             network_drives::add_network_drive,
             network_drives::network_drive_mount,
             properties::file_properties,
+            checksums::file_checksums,
         ])
         .setup(|app| {
             let window =

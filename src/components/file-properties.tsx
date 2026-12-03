@@ -1,8 +1,12 @@
 import { useEffect, useState } from "react";
 
+import { IconCopy } from "@tabler/icons-react";
+import { toast } from "sonner";
+
+import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Separator } from "@/components/ui/separator";
-import { api, type Entry, errorMessage, type FileProperties, formatSize } from "@/lib/api";
+import { api, type Checksums, type Entry, errorMessage, type FileProperties, formatSize } from "@/lib/api";
 
 function duration(seconds: number) {
     const total = Math.floor(seconds);
@@ -16,6 +20,75 @@ function Property({ label, value }: { label: string; value: string }) {
             <dt className="text-muted-foreground">{label}</dt>
             <dd className="break-words">{value}</dd>
         </div>
+    );
+}
+
+function FileChecksums({ path }: { path: string }) {
+    const [hashes, setHashes] = useState<Checksums | null>(null);
+    const [error, setError] = useState<string | null>(null);
+    useEffect(() => {
+        let active = true;
+        // Don't start an extra disk read when React immediately remounts this effect.
+        queueMicrotask(() => {
+            if (!active) return;
+            api.fileChecksums(path)
+                .then((result) => {
+                    if (active) setHashes(result);
+                })
+                .catch((error) => {
+                    if (active) setError(errorMessage(error));
+                });
+        });
+        return () => {
+            active = false;
+        };
+    }, [path]);
+
+    return (
+        <section aria-labelledby="checksums-heading" className="grid gap-2">
+            <h3 id="checksums-heading" className="text-sm font-medium">
+                Checksums
+            </h3>
+            {error ? (
+                <p role="alert" className="text-sm text-muted-foreground">
+                    {error}
+                </p>
+            ) : hashes ? (
+                <div className="grid gap-2">
+                    {(["md5", "sha256", "sha512"] as const).map((algorithm) => (
+                        <div key={algorithm} className="min-w-0 rounded-md border bg-muted/40 px-3 pb-2">
+                            <div className="flex items-center justify-between">
+                                <span className="text-xs font-medium uppercase">{algorithm}</span>
+                                <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="icon-sm"
+                                    aria-label={`Copy ${algorithm.toUpperCase()}`}
+                                    title={`Copy ${algorithm.toUpperCase()}`}
+                                    onClick={async () => {
+                                        try {
+                                            await navigator.clipboard.writeText(hashes[algorithm]);
+                                            toast.success(`${algorithm.toUpperCase()} copied`);
+                                        } catch (error) {
+                                            toast.error("Could not copy the checksum", { description: errorMessage(error) });
+                                        }
+                                    }}
+                                >
+                                    <IconCopy />
+                                </Button>
+                            </div>
+                            <pre className="select-all whitespace-pre-wrap break-all text-xs">
+                                <code>{hashes[algorithm]}</code>
+                            </pre>
+                        </div>
+                    ))}
+                </div>
+            ) : (
+                <p role="status" className="text-sm text-muted-foreground">
+                    Calculating checksums…
+                </p>
+            )}
+        </section>
     );
 }
 
@@ -100,6 +173,12 @@ export function FilePropertiesDialog({ entry, onClose }: { entry: Entry; onClose
                                 );
                             })}
                         </dl>
+                    </>
+                )}
+                {!entry.directory && (
+                    <>
+                        <Separator />
+                        <FileChecksums key={entry.path} path={entry.path} />
                     </>
                 )}
             </DialogContent>

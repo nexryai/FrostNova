@@ -89,6 +89,12 @@ export interface NetworkDriveStatus {
     mounted: boolean;
 }
 
+export interface Checksums {
+    md5: string;
+    sha256: string;
+    sha512: string;
+}
+
 export interface FileProperties {
     mime: string;
     size: number;
@@ -125,6 +131,7 @@ export const api = {
     addNetworkDrive: (drive: NetworkDrive) => invoke<NetworkDriveStatus>("add_network_drive", { drive }),
     networkDriveMount: (drive: NetworkDrive, unmount: boolean, password?: string) => invoke<string>("network_drive_mount", { protocol: drive.protocol, source: drive.source, unmount, password }),
     fileProperties: (path: string) => invoke<FileProperties>("file_properties", { path }),
+    fileChecksums: (path: string) => invoke<Checksums>("file_checksums", { path }),
     launch: () => invoke<Launch>("launch"),
     places: () => invoke<Place[]>("places"),
     listDirectory: (path: string, hidden: boolean) => invoke<Listing>("list_directory", { path, hidden }),
