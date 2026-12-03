@@ -105,10 +105,14 @@ export interface FileProperties {
             codec_type: string | null;
             codec_name: string | null;
             codec_long_name: string | null;
+            profile: string | null;
+            bit_rate: string | null;
             width: number | null;
             height: number | null;
             sample_rate: string | null;
             channels: number | null;
+            channel_layout: string | null;
+            pix_fmt: string | null;
         }[];
     } | null;
     mediaError: string | null;

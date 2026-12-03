@@ -144,8 +144,9 @@ through a private descriptor.
 
 Right-click an item and choose **Properties** to see its MIME type, size,
 modification time, permissions, and ownership. The `file` utility improves MIME
-detection, and `ffprobe` adds media duration, container, codecs, and stream
-details. On Fedora, install `file` and `ffmpeg-free` for this metadata.
+detection. `ffprobe` adds codecs and stream details for audio and video,
+and codecs, pixel formats, and dimensions for supported images. On Fedora,
+install `file` and `ffmpeg-free` for this metadata.
 
 XDG user directories have dedicated icons. The configured Downloads directory
 lists files and directories together, newest added first, with sections such

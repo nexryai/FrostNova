@@ -47,11 +47,21 @@ struct Stream {
     codec_type: Option<String>,
     codec_name: Option<String>,
     codec_long_name: Option<String>,
+    profile: Option<String>,
+    bit_rate: Option<String>,
     width: Option<u32>,
     height: Option<u32>,
     sample_rate: Option<String>,
     channels: Option<u32>,
+    channel_layout: Option<String>,
+    pix_fmt: Option<String>,
 }
+
+// Use single-image demuxers; image2 can expand a filename into a sequence.
+const MEDIA_FORMATS: &str = concat!(
+    "mov,matroska,avi,asf,flv,mpeg,mpegts,mpegvideo,ogg,mp3,wav,flac,aac,aiff,ac3,eac3,ape,amr,wv,caf,dts,",
+    "png_pipe,apng,jpeg_pipe,webp_pipe,bmp_pipe,gif,ico,tiff_pipe,jpegxl_pipe"
+);
 
 fn media(path: &Path) -> Result<Media, String> {
     if !Path::new("/usr/bin/ffprobe").is_file() {
@@ -61,8 +71,11 @@ fn media(path: &Path) -> Result<Media, String> {
         .args(["--kill-after=1s", "5s", "/usr/bin/ffprobe", "-v", "error",
             "-max_alloc", "33554432", "-max_streams", "128",
             "-protocol_whitelist", "file",
-            "-format_whitelist", "mov,matroska,avi,asf,flv,mpeg,mpegts,mpegvideo,ogg,mp3,wav,flac,aac,aiff,ac3,eac3,ape,amr,wv",
-            "-show_entries", "format=duration,format_long_name:stream=index,codec_type,codec_name,codec_long_name,width,height,sample_rate,channels",
+             "-format_whitelist", MEDIA_FORMATS,
+             "-show_entries", concat!(
+                 "format=duration,format_long_name:stream=index,codec_type,codec_name,codec_long_name,profile,bit_rate,",
+                 "width,height,sample_rate,channels,channel_layout,pix_fmt"
+             ),
             "-of", "json", "-i"])
         .arg(path)
         .env_clear()
@@ -127,9 +140,14 @@ pub async fn file_properties(path: String) -> Result<Properties, String> {
         if regular
             && (properties.mime.starts_with("audio/")
                 || properties.mime.starts_with("video/")
+                || properties.mime.starts_with("image/")
                 || matches!(
                     crate::files::kind(path),
-                    Some(crate::files::Kind::Audio | crate::files::Kind::Video)
+                    Some(
+                        crate::files::Kind::Audio
+                            | crate::files::Kind::Video
+                            | crate::files::Kind::Photo
+                    )
                 ))
         {
             match media(path) {

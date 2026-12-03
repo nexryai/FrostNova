@@ -22,6 +22,7 @@ function Property({ label, value }: { label: string; value: string }) {
 export function FilePropertiesDialog({ entry, onClose }: { entry: Entry; onClose: () => void }) {
     const [properties, setProperties] = useState<FileProperties | null>(null);
     const [error, setError] = useState<string | null>(null);
+    const image = (properties?.mime ?? entry.mime).startsWith("image/") || entry.kind === "photo";
 
     useEffect(() => {
         let active = true;
@@ -77,15 +78,27 @@ export function FilePropertiesDialog({ entry, onClose }: { entry: Entry; onClose
                     <>
                         <Separator />
                         <dl className="grid gap-2">
-                            {properties.media.format && <Property label="Container" value={properties.media.format} />}
-                            <Property label="Duration" value={properties.media.duration === null ? "Unknown" : duration(properties.media.duration)} />
-                            {properties.media.streams.map((stream, index) => (
-                                <Property
-                                    key={stream.index}
-                                    label={`${stream.codec_type ?? "Stream"} ${index + 1}`}
-                                    value={[stream.codec_long_name ?? stream.codec_name ?? "Unknown codec", stream.width && stream.height ? `${stream.width} × ${stream.height}` : null, stream.sample_rate ? `${stream.sample_rate} Hz` : null, stream.channels ? `${stream.channels} ch` : null].filter(Boolean).join(" · ")}
-                                />
-                            ))}
+                            {properties.media.format && !image && <Property label="Container" value={properties.media.format} />}
+                            {properties.media.duration !== null && <Property label="Duration" value={duration(properties.media.duration)} />}
+                            {properties.media.streams.map((stream, index) => {
+                                const resolution = stream.width && stream.height ? `${stream.width} × ${stream.height} px` : null;
+                                const bitrate = Number(stream.bit_rate);
+                                const details = [
+                                    stream.codec_long_name ?? stream.codec_name ?? "Unknown codec",
+                                    stream.profile !== "unknown" ? stream.profile : null,
+                                    image ? null : resolution,
+                                    stream.pix_fmt,
+                                    stream.sample_rate ? `${stream.sample_rate} Hz` : null,
+                                    stream.channel_layout ?? (stream.channels ? `${stream.channels} ch` : null),
+                                    Number.isFinite(bitrate) && bitrate > 0 ? `${(bitrate / 1000).toLocaleString()} kb/s` : null,
+                                ];
+                                return (
+                                    <div key={stream.index} className="grid gap-2">
+                                        <Property label={image ? (properties.media?.streams.length === 1 ? "Image codec" : `Image ${index + 1}`) : `${stream.codec_type ?? "Stream"} ${index + 1}`} value={details.filter(Boolean).join(" · ")} />
+                                        {image && resolution && <Property label="Resolution" value={resolution} />}
+                                    </div>
+                                );
+                            })}
                         </dl>
                     </>
                 )}
