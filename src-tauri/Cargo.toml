@@ -32,5 +32,5 @@ tempfile = "3"
 trash = "5"
 # The same WebKitGTK bindings as wry, used to let media elements load local files.
 webkit2gtk = "3"
-zip = { version = "4", default-features = false, features = ["deflate"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 zstd = "0.13"
