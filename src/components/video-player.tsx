@@ -17,6 +17,7 @@ const AMBIENT_INTERVAL_MS = 500;
 const VideoPlayer = forwardRef<HTMLMediaElement, VideoPlayerProps>(({ src, onError }, ref) => {
     const videoRef = useRef<HTMLVideoElement>(null);
     const ambientRef = useRef<HTMLCanvasElement>(null);
+    const previousAmbientRef = useRef<HTMLCanvasElement>(null);
     const containerRef = useRef<HTMLDivElement>(null);
     const controlsTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -36,19 +37,32 @@ const VideoPlayer = forwardRef<HTMLMediaElement, VideoPlayerProps>(({ src, onErr
     useEffect(() => {
         const video = videoRef.current;
         const canvas = ambientRef.current;
+        const previous = previousAmbientRef.current;
+        const background = previous?.getContext("2d", { alpha: false });
         const context = canvas?.getContext("2d", { alpha: false });
-        if (!video || !canvas || !context) return;
+        if (!video || !canvas || !context || !background) return;
 
         let lastTime = -1;
+        let nextSample = 0;
+        let lastDropped = 0;
+        let fade: Animation | undefined;
         const sample = () => {
-            if (document.hidden || video.seeking || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || video.currentTime === lastTime) return;
-            // Blend successive samples so a cut doesn't flash across the whole background.
-            context.globalAlpha = lastTime < 0 ? 1 : 0.7;
+            const now = performance.now();
+            if (now < nextSample || document.hidden || video.seeking || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || video.currentTime === lastTime) return;
+            background.drawImage(canvas, 0, 0);
             context.drawImage(video, 0, 0, canvas.width, canvas.height);
+            // Fade the new sample over the last one on the compositor, without reading more video frames.
+            fade?.cancel();
+            fade = canvas.animate([{ opacity: 0 }, { opacity: 1 }], { duration: AMBIENT_INTERVAL_MS - 50, easing: "ease-in-out" });
+            const dropped = video.getVideoPlaybackQuality?.().droppedVideoFrames ?? 0;
+            const expensive = performance.now() - now > 12 || dropped > lastDropped;
+            nextSample = now + (expensive ? 2000 : AMBIENT_INTERVAL_MS);
+            lastDropped = dropped;
             lastTime = video.currentTime;
         };
         const reset = () => {
             context.clearRect(0, 0, canvas.width, canvas.height);
+            background.clearRect(0, 0, canvas.width, canvas.height);
             lastTime = -1;
         };
         video.addEventListener("emptied", reset);
@@ -56,6 +70,7 @@ const VideoPlayer = forwardRef<HTMLMediaElement, VideoPlayerProps>(({ src, onErr
         sample();
         return () => {
             window.clearInterval(timer);
+            fade?.cancel();
             video.removeEventListener("emptied", reset);
         };
     }, []);
@@ -221,7 +236,10 @@ const VideoPlayer = forwardRef<HTMLMediaElement, VideoPlayerProps>(({ src, onErr
 
     return (
         <div ref={containerRef} className="group relative mx-auto aspect-video h-full max-w-full overflow-hidden bg-black pb-8" onMouseMove={handleMouseMove} onMouseLeave={handleMouseLeave}>
-            <canvas aria-hidden="true" ref={ambientRef} width={4} height={3} className="pointer-events-none fixed inset-0 h-full w-full opacity-40" />
+            <div aria-hidden="true" className="pointer-events-none fixed inset-0 opacity-40">
+                <canvas ref={previousAmbientRef} width={4} height={3} className="absolute inset-0 h-full w-full" />
+                <canvas ref={ambientRef} width={4} height={3} className="absolute inset-0 h-full w-full" />
+            </div>
 
             <div className="relative z-10 flex h-full w-full items-center justify-center">
                 <video ref={videoRef} src={src} autoPlay playsInline className={`max-h-full max-w-full cursor-pointer object-contain ${!isFullWidth ? "rounded-lg" : ""}`} onClick={togglePlay} onError={onError} />
