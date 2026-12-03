@@ -71,11 +71,11 @@ pub fn open(app: &gtk::Application, requested: Option<&Path>) {
         .build();
     window.add_css_class("finder");
     let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
-    if desktop
+    let mango = desktop
         .split(':')
-        .any(|value| value.eq_ignore_ascii_case("mango") || value.eq_ignore_ascii_case("mangowm"))
+        .any(|value| value.eq_ignore_ascii_case("mango") || value.eq_ignore_ascii_case("mangowm"));
+    if (mango || std::env::var_os("SWAY_FINDER_TRANSPARENT").is_some())
         && std::env::var_os("SWAY_FINDER_OPAQUE").is_none()
-        || std::env::var_os("SWAY_FINDER_TRANSPARENT").is_some()
     {
         window.add_css_class("transparent");
     }
@@ -445,6 +445,15 @@ impl Browser {
             self.preview.show(path, kind);
             self.stack.set_visible_child_name("preview");
         } else {
+            let (content_type, _) = gio::content_type_guess(Some(path), None);
+            if ["image/", "video/", "audio/"]
+                .iter()
+                .any(|prefix| content_type.starts_with(prefix))
+            {
+                self.message
+                    .set_text("This media format is not supported by the sandboxed decoder");
+                return;
+            }
             let file = gio::File::for_path(path);
             if let Err(error) =
                 gio::AppInfo::launch_default_for_uri(&file.uri(), gio::AppLaunchContext::NONE)
