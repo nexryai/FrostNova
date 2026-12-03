@@ -12,6 +12,7 @@ struct Entry {
     path: PathBuf,
     name: String,
     directory: bool,
+    icon: gio::Icon,
 }
 
 struct Browser {
@@ -83,6 +84,7 @@ pub fn open(app: &gtk::Application, requested: Option<&Path>) {
     let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
     let header = gtk::HeaderBar::new();
     header.add_css_class("finder-header");
+    header.set_show_title_buttons(false);
     let back = button("go-previous-symbolic", "Back");
     let forward = button("go-next-symbolic", "Forward");
     let up = button("go-up-symbolic", "Parent folder");
@@ -402,10 +404,18 @@ impl Browser {
                     return None;
                 }
                 let path = child.path();
+                let directory = path.is_dir();
+                let icon = if directory {
+                    gio::ThemedIcon::new("folder-symbolic").upcast()
+                } else {
+                    let (content_type, _) = gio::content_type_guess(Some(&path), None);
+                    gio::content_type_get_symbolic_icon(&content_type)
+                };
                 Some(Entry {
-                    directory: path.is_dir(),
+                    directory,
                     path,
                     name,
+                    icon,
                 })
             })
             .collect();
@@ -718,17 +728,7 @@ fn factory(grid: bool) -> gtk::SignalListItemFactory {
         let row = item.child().and_downcast::<gtk::Box>().unwrap();
         let icon = row.first_child().and_downcast::<gtk::Image>().unwrap();
         let name = row.last_child().and_downcast::<gtk::Label>().unwrap();
-        let icon_name = if entry.directory {
-            "folder"
-        } else {
-            match preview::kind(&entry.path) {
-                Some(Kind::Photo) => "image-x-generic",
-                Some(Kind::Audio) => "audio-x-generic",
-                Some(Kind::Video) => "video-x-generic",
-                None => "text-x-generic",
-            }
-        };
-        icon.set_icon_name(Some(icon_name));
+        icon.set_from_gicon(&entry.icon);
         name.set_text(&entry.name);
         row.set_tooltip_text(Some(&entry.name));
     });
@@ -773,7 +773,9 @@ fn install_style() {
     let Some(display) = gdk::Display::default() else {
         return;
     };
-    gtk::Settings::for_display(&display).set_property("gtk-icon-theme-name", "Adwaita");
+    let settings = gtk::Settings::for_display(&display);
+    settings.set_property("gtk-icon-theme-name", "Adwaita");
+    settings.set_property("gtk-application-prefer-dark-theme", true);
     let provider = gtk::CssProvider::new();
     provider.load_from_data(include_str!("../assets/style.css"));
     gtk::style_context_add_provider_for_display(
