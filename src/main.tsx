@@ -1,27 +1,32 @@
-import { StrictMode } from "react"
-import { createRoot } from "react-dom/client"
+import { StrictMode } from "react";
 
-import "./index.css"
-import App from "./App.tsx"
-import { SettingsProvider } from "@/components/settings-provider"
-import { Toaster } from "@/components/ui/sonner"
-import { TooltipProvider } from "@/components/ui/tooltip"
+import { createRoot } from "react-dom/client";
+
+import "@/index.css";
+
+import App from "@/App";
+import { SettingsProvider } from "@/components/settings-provider";
+import { Toaster } from "@/components/ui/sonner";
+import { TooltipProvider } from "@/components/ui/tooltip";
 
 // Replace the webview's own menu, which offers reload and navigation.
 document.addEventListener("contextmenu", (event) => {
-  const target = event.target as Element | null
-  if (!target?.closest("input, textarea, [contenteditable='true']")) {
-    event.preventDefault()
-  }
-})
+    const target = event.target as Element | null;
+    if (!target?.closest("input, textarea, [contenteditable='true']")) {
+        event.preventDefault();
+    }
+});
 
-createRoot(document.getElementById("root")!).render(
-  <StrictMode>
-    <SettingsProvider>
-      <TooltipProvider delay={400}>
-        <App />
-        <Toaster position="bottom-right" />
-      </TooltipProvider>
-    </SettingsProvider>
-  </StrictMode>
-)
+const root = document.getElementById("root");
+if (!root) throw new Error("Missing FrostNova root element");
+
+createRoot(root).render(
+    <StrictMode>
+        <SettingsProvider>
+            <TooltipProvider delay={400}>
+                <App />
+                <Toaster position="bottom-right" />
+            </TooltipProvider>
+        </SettingsProvider>
+    </StrictMode>,
+);

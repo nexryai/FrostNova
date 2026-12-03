@@ -5,10 +5,9 @@ WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
     pnpm install --frozen-lockfile
-COPY index.html vite.config.ts tsconfig.json tsconfig.app.json tsconfig.node.json \
-    eslint.config.js .prettierrc .prettierignore components.json ./
+COPY .gitignore biome.json components.json index.html vite.config.ts tsconfig.json tsconfig.app.json tsconfig.node.json ./
 COPY src/ src/
-RUN pnpm format:check && pnpm lint && pnpm build
+RUN pnpm check && pnpm build
 
 FROM rust:1.97-bookworm AS toolchain
 RUN apt-get update && apt-get install -y --no-install-recommends \

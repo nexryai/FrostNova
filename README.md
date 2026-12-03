@@ -35,7 +35,7 @@ docker buildx build --target artifact --output type=local,dest=out .
 ./out/frostnova
 ```
 
-The build runs formatting checks, ESLint, Clippy and the Rust tests before it
+The build runs Biome, Clippy and the Rust tests before it
 produces `out/frostnova`, which embeds the interface. If the default Docker
 network cannot reach the package registries, add `--network host`. GitHub
 Actions builds the same executable for each push and pull request and uploads
@@ -127,7 +127,7 @@ containers, for example:
 
 ```sh
 docker run --rm -v "$PWD":/app -w /app node:24-bookworm-slim \
-  sh -c 'corepack enable && pnpm install --frozen-lockfile && pnpm lint && pnpm typecheck'
+  sh -c 'corepack enable && pnpm install --frozen-lockfile && pnpm check && pnpm typecheck'
 docker buildx build --target toolchain --load -t frostnova-toolchain .
 docker run --rm -v "$PWD":/app -w /app frostnova-toolchain \
   sh -c 'mkdir -p dist && touch dist/index.html && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace'
