@@ -14,11 +14,9 @@ interface VideoPlayerProps {
 
 const VideoPlayer = forwardRef<HTMLMediaElement, VideoPlayerProps>(({ src, onError }, ref) => {
     const videoRef = useRef<HTMLVideoElement>(null);
-    const canvasRef = useRef<HTMLCanvasElement>(null);
     const containerRef = useRef<HTMLDivElement>(null);
     const controlsTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-    const [isAmbientVisible, setIsAmbientVisible] = useState(false);
     const [isPlaying, setIsPlaying] = useState(false);
     const [currentTime, setCurrentTime] = useState(0);
     const [duration, setDuration] = useState(0);
@@ -31,41 +29,6 @@ const VideoPlayer = forwardRef<HTMLMediaElement, VideoPlayerProps>(({ src, onErr
     const [isFullWidth, setIsFullWidth] = useState(false);
 
     useImperativeHandle<HTMLMediaElement | null, HTMLMediaElement | null>(ref, () => videoRef.current, []);
-
-    // biome-ignore lint/correctness/useExhaustiveDependencies: Restart the ambient effect when the video source changes.
-    useEffect(() => {
-        if (!videoRef.current || !canvasRef.current) return;
-
-        const video = videoRef.current;
-        const canvas = canvasRef.current;
-        const ctx = canvas.getContext("2d", { alpha: false });
-        let animationFrameId: number;
-
-        const updateAmbient = () => {
-            if (ctx && video.readyState >= 2 && !video.paused && !video.ended) {
-                ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-            }
-            animationFrameId = requestAnimationFrame(updateAmbient);
-        };
-
-        const handleShow = () => setIsAmbientVisible(true);
-        const handleHide = () => setIsAmbientVisible(false);
-
-        video.addEventListener("playing", handleShow);
-        video.addEventListener("canplay", handleShow);
-        video.addEventListener("waiting", handleHide);
-
-        canvas.width = 64;
-        canvas.height = 36;
-        updateAmbient();
-
-        return () => {
-            cancelAnimationFrame(animationFrameId);
-            video.removeEventListener("playing", handleShow);
-            video.removeEventListener("canplay", handleShow);
-            video.removeEventListener("waiting", handleHide);
-        };
-    }, [src]);
 
     useEffect(() => {
         const video = videoRef.current;
@@ -228,10 +191,11 @@ const VideoPlayer = forwardRef<HTMLMediaElement, VideoPlayerProps>(({ src, onErr
 
     return (
         <div ref={containerRef} className="group relative mx-auto aspect-video h-full max-w-full overflow-hidden bg-black pb-8" onMouseMove={handleMouseMove} onMouseLeave={handleMouseLeave}>
-            <canvas ref={canvasRef} className={`pointer-events-none fixed inset-0 top-1/2 left-1/2 h-[120%] w-[120%] -translate-x-1/2 -translate-y-1/2 blur-[100px] brightness-[0.6] saturate-[2] transition-opacity duration-1000 ${isAmbientVisible ? "opacity-70" : "opacity-0"}`} />
+            {/* Keep the ambient light independent of decoded frames so playback never waits on a canvas copy. */}
+            <div aria-hidden="true" className="pointer-events-none fixed inset-0 bg-radial from-slate-800 via-slate-950 to-black" />
 
             <div className="relative z-10 flex h-full w-full items-center justify-center">
-                <video ref={videoRef} src={src} autoPlay playsInline className={`max-h-full max-w-full cursor-pointer object-contain transition-all ${!isFullWidth ? "rounded-lg" : ""}`} onClick={togglePlay} onError={onError} />
+                <video ref={videoRef} src={src} autoPlay playsInline className={`max-h-full max-w-full cursor-pointer object-contain ${!isFullWidth ? "rounded-lg" : ""}`} onClick={togglePlay} onError={onError} />
             </div>
             {/* Custom Controls */}
             <div className={`fixed right-0 bottom-0 left-0 z-20 bg-linear-to-t from-black/90 via-black/60 to-transparent p-4 transition-opacity duration-300 ${showControls ? "opacity-100" : "opacity-0"}`}>
