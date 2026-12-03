@@ -111,8 +111,21 @@ sudo install -o root -g root -m 0755 out/frostnova /usr/local/bin/frostnova
 ```
 
 Run `frostnova` as your normal user. A running Polkit authentication agent and
-`pkexec` are needed to authorize the storage helper. On Fedora, `pkexec` is
-provided by `polkit`. Supported kernel filesystems include FAT, exFAT, NTFS
+`pkexec` are needed to authorize the storage helper. If `pkexec` reports
+`No authentication agent found`, start a graphical Polkit agent in the same
+desktop session. On Fedora, for example:
+
+```sh
+sudo dnf install lxqt-policykit
+/usr/libexec/lxqt-policykit-agent &
+```
+
+Start the agent as your desktop user from a terminal inside the compositor
+session, then retry the mount. To start it automatically on login, add
+`exec /usr/libexec/lxqt-policykit-agent` to the Sway configuration or
+`exec-once = /usr/libexec/lxqt-policykit-agent` to the Hyprland configuration.
+
+Supported kernel filesystems include FAT, exFAT, NTFS
 (via `ntfs3`), ext2/3/4, Btrfs, XFS, ISO 9660 and UDF. Filesystems with Unix
 permissions keep their existing ownership and permissions.
 

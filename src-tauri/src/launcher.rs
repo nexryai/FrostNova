@@ -220,6 +220,9 @@ fn elevate(mode: &str, arguments: &[&[u8]], password: Option<&[u8]>) -> Result<(
         return Err("Authentication cancelled".to_owned());
     }
     let message = String::from_utf8_lossy(&result.stderr);
+    if message.contains("No authentication agent found") {
+        return Err("No Polkit authentication agent is available in this desktop session. Start one and retry. On Fedora, install lxqt-policykit and run /usr/libexec/lxqt-policykit-agent as your desktop user.".to_owned());
+    }
     if message.trim().is_empty() {
         return Err(
             "Storage operation failed. Check that a Polkit authentication agent is running."
