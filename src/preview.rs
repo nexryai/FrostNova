@@ -46,18 +46,22 @@ struct Playback {
     events: Option<Receiver<Event>>,
     playing: bool,
     paused: bool,
+    finished: bool,
 }
 
 impl Playback {
     fn stop(&mut self) {
         self.events = None;
         for process in &mut self.processes {
-            let _ = process.kill();
+            if matches!(process.try_wait(), Ok(None)) {
+                let _ = process.kill();
+            }
             let _ = process.wait();
         }
         self.processes.clear();
         self.playing = false;
         self.paused = false;
+        self.finished = false;
     }
 }
 
@@ -235,8 +239,19 @@ impl View {
                 self.stop();
                 self.status.set_text(&error);
             }
-            Some(Event::Finished) if self.playback.borrow().playing => self.stop(),
-            Some(Event::Finished) | None => {}
+            Some(Event::Finished) => self.playback.borrow_mut().finished = true,
+            None => {}
+        }
+        let drained = {
+            let mut playback = self.playback.borrow_mut();
+            playback.finished
+                && playback
+                    .processes
+                    .iter_mut()
+                    .all(|process| !matches!(process.try_wait(), Ok(None)))
+        };
+        if drained {
+            self.stop();
         }
     }
 }
