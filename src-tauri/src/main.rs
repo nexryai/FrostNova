@@ -7,7 +7,7 @@ mod settings;
 mod transfer;
 mod unpack;
 
-use std::{path::PathBuf, process::ExitCode};
+use std::{ffi::c_char, path::PathBuf, process::ExitCode};
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
 /// Runs blocking work away from the main thread and the async executor.
@@ -41,6 +41,38 @@ fn allow_photo(app: tauri::AppHandle, path: String) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
+/// The Wayland app ID, which compositor rules match.
+const APP_ID: &std::ffi::CStr = c"me.nexryai.frostnova";
+
+unsafe extern "C" {
+    // GTK 3 sends the program name as the Wayland app ID.
+    fn g_set_prgname(name: *const c_char);
+}
+
+/// Lets media elements load `file://` URLs.
+///
+/// The GStreamer media pipeline of WebKitGTK fetches only http, blob and
+/// file URLs, so it cannot read from the asset protocol. Treating the app
+/// scheme as local permits file URLs, and the content security policy
+/// limits them to media elements.
+fn allow_local_media(webview: tauri::webview::PlatformWebview) {
+    use webkit2gtk::{SecurityManagerExt, WebContextExt, WebViewExt};
+    let view = webview.inner();
+    let scheme = if cfg!(feature = "custom-protocol") {
+        "tauri"
+    } else {
+        "http"
+    };
+    if let Some(manager) = view
+        .context()
+        .and_then(|context| context.security_manager())
+    {
+        manager.register_uri_scheme_as_local(scheme);
+        // A document takes its permissions when it loads, so load it again.
+        view.reload();
+    }
+}
+
 fn main() -> ExitCode {
     // Fork the helper while the process still has a single thread.
     let launcher = match launcher::Launcher::spawn() {
@@ -54,6 +86,9 @@ fn main() -> ExitCode {
         eprintln!("FrostNova requires Landlock ABI 4 to block network access: {error}");
         return ExitCode::FAILURE;
     }
+
+    // GLib copies the name, and GTK has not started yet.
+    unsafe { g_set_prgname(APP_ID.as_ptr()) };
 
     let requested = std::env::args_os().nth(1).map(PathBuf::from);
     tauri::Builder::default()

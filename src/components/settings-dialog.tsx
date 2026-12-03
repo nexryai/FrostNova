@@ -58,7 +58,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
             <p className="text-xs leading-relaxed text-muted-foreground">
               Below 100%, the desktop shows through the window background. To
               blur it, enable blur in SwayFX, Hyprland or MangoWM for the app ID{" "}
-              <code className="font-mono">org.ekuos.FrostNova</code>.
+              <code className="font-mono">me.nexryai.frostnova</code>.
             </p>
           </div>
           <Separator />

@@ -5,5 +5,5 @@ Comment=Browse files and view photos and media
 Exec=frostnova %f
 Icon=system-file-manager
 Terminal=false
-StartupWMClass=org.ekuos.FrostNova
+StartupWMClass=me.nexryai.frostnova
 Categories=System;FileManager;
