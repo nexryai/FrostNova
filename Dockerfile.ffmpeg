@@ -23,3 +23,4 @@ RUN ./configure --disable-everything --disable-autodetect --disable-network \
     && make -j 6 ffmpeg && install -Dm755 ffmpeg /out/sway-finder-ffmpeg
 FROM scratch
 COPY --from=decoder /out/sway-finder-ffmpeg /
+COPY --from=decoder /src/ffmpeg-9.1/COPYING.LGPLv2.1 /FFmpeg-LGPL-2.1.txt
