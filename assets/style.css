@@ -1,0 +1,59 @@
+window.finder {
+  background-color: #181818;
+  color: #eeeeee;
+}
+window.finder.transparent {
+  background-color: rgba(10, 10, 10, 0.64);
+}
+.finder-header {
+  background: rgba(38, 38, 38, 0.54);
+  color: inherit;
+  box-shadow: none;
+}
+.finder .location {
+  min-width: 220px;
+}
+.finder .sidebar {
+  padding: 12px 9px;
+  min-width: 144px;
+  background-color: rgba(20, 20, 20, 0.33);
+  border-right: 1px solid rgba(160, 160, 160, 0.18);
+}
+.finder .sidebar button {
+  padding: 8px 9px;
+}
+.finder .file-grid,
+.finder .file-list,
+.finder scrolledwindow,
+.finder viewport {
+  background-color: transparent;
+  color: inherit;
+}
+.finder .file-grid child,
+.finder .file-list row {
+  margin: 2px;
+  border-radius: 7px;
+}
+.finder .file-grid child:selected,
+.finder .file-list row:selected {
+  background-color: rgba(160, 160, 160, 0.32);
+  color: #ffffff;
+}
+.finder .file-item {
+  padding: 8px;
+}
+.finder .file-grid .file-item {
+  padding: 14px 10px;
+  min-width: 98px;
+}
+.finder .status,
+.finder .preview-bar {
+  padding: 8px 12px;
+}
+.finder .status {
+  opacity: 0.76;
+}
+.finder .preview {
+  padding: 12px;
+  min-height: 180px;
+}
