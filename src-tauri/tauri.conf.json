@@ -24,7 +24,7 @@
                 "connect-src": "ipc: http://ipc.localhost",
                 "object-src": "'none'",
                 "frame-src": "'none'",
-                "worker-src": "'none'",
+                "worker-src": "data:",
                 "form-action": "'none'",
                 "base-uri": "'none'"
             },

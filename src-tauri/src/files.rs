@@ -13,6 +13,7 @@ pub enum Kind {
     Audio,
     Video,
     Archive,
+    Pdf,
 }
 
 pub fn kind(path: &Path) -> Option<Kind> {
@@ -24,6 +25,7 @@ pub fn kind(path: &Path) -> Option<Kind> {
         "png" | "jpg" | "jpeg" | "gif" | "webp" | "avif" | "bmp" | "ico" => Some(Kind::Photo),
         "mp3" | "flac" | "wav" | "ogg" | "opus" | "m4a" | "aac" => Some(Kind::Audio),
         "mp4" | "mkv" | "webm" | "mov" | "avi" | "ts" | "ogv" => Some(Kind::Video),
+        "pdf" => Some(Kind::Pdf),
         _ => None,
     }
 }

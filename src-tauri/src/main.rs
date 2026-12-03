@@ -4,6 +4,7 @@ mod archive_name;
 mod files;
 mod launcher;
 mod network_drives;
+mod pdf;
 mod properties;
 mod sandbox;
 mod settings;
@@ -133,6 +134,7 @@ fn main() -> ExitCode {
             apps::applications_for,
             apps::open_with,
             text::read_text,
+            pdf::read_pdf,
             text::write_text,
             settings::load_settings,
             settings::save_settings,

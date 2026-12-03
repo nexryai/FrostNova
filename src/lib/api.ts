@@ -1,6 +1,6 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 
-export type Kind = "photo" | "audio" | "video" | "archive";
+export type Kind = "photo" | "audio" | "video" | "archive" | "pdf";
 
 export interface Entry {
     name: string;
@@ -135,6 +135,7 @@ export const api = {
     applicationsFor: (path: string) => invoke<AppChoices>("applications_for", { path }),
     openWith: (id: string, path: string) => invoke<void>("open_with", { id, path }),
     readText: (path: string) => invoke<TextFile | null>("read_text", { path }),
+    readPdf: (path: string) => invoke<ArrayBuffer>("read_pdf", { path }),
     writeText: (path: string, content: string, expected: number | null) => invoke<number | null>("write_text", { path, content, expected }),
     transferEntries: (sources: string[], directory: string, cut: boolean, drop: boolean) => invoke<string[]>("transfer_entries", { sources, directory, cut, drop }),
     extractArchive: (path: string, directory: string) => invoke<void>("extract_archive", { path, directory }),

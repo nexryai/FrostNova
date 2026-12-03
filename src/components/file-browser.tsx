@@ -58,6 +58,7 @@ import { cn } from "@/lib/utils";
 
 // CodeMirror and its language modes load only when a file is edited.
 const TextEditor = lazy(() => import("@/components/text-editor"));
+const PdfViewer = lazy(() => import("@/components/pdf-viewer"));
 
 type History = { items: string[]; position: number };
 type NameRequest = { mode: "new" } | { mode: "rename"; entry: Entry };
@@ -226,6 +227,7 @@ function BrowserTab({
         entry: Entry;
         file: TextFile;
     } | null>(null);
+    const [pdf, setPdf] = useState<Entry | null>(null);
     const [settingsOpen, setSettingsOpen] = useState(false);
     const [menuEntry, setMenuEntry] = useState<Entry | null>(null);
     const [drag, setDrag] = useState<Drag | null>(null);
@@ -380,6 +382,9 @@ function BrowserTab({
             void visit(entry.path);
         } else if (entry.kind === "archive") {
             void extract(entry);
+        } else if (entry.kind === "pdf") {
+            setSelected(entry.path);
+            setPdf(entry);
         } else if (entry.kind) {
             setSelected(entry.path);
             setViewer(entry);
@@ -533,6 +538,15 @@ function BrowserTab({
         const ctrl = event.ctrlKey && !event.altKey && !event.metaKey;
         const editable = isEditable(event.target);
 
+        if (pdf) {
+            if (key === "Escape" || (event.altKey && key === "ArrowLeft")) setPdf(null);
+            else if (ctrl && key === "w") closeTab();
+            else if (ctrl && key === "t") openTab(current);
+            else if (ctrl && key === "q") void getCurrentWindow().close();
+            else return;
+            event.preventDefault();
+            return;
+        }
         if (key === "Escape") {
             if (marquee.current || pending.current?.active) cancelDrag();
             else if (viewer) setViewer(null);
@@ -688,7 +702,7 @@ function BrowserTab({
     });
 
     const handleExternalDrop = useEffectEvent((payload: DragDropEvent) => {
-        if (viewer || editing || nameRequest || trashTarget || deleteTarget || openWithTarget || propertiesTarget || settingsOpen || document.querySelector('[role="alertdialog"][data-open], [role="dialog"][data-open]')) {
+        if (viewer || editing || pdf || nameRequest || trashTarget || deleteTarget || openWithTarget || propertiesTarget || settingsOpen || document.querySelector('[role="alertdialog"][data-open], [role="dialog"][data-open]')) {
             return;
         }
         if (payload.type === "leave") {
@@ -843,7 +857,7 @@ function BrowserTab({
     const openWithDialog = openWithTarget && (
         <OpenWithDialog
             entry={openWithTarget}
-            builtInLabel={openWithTarget.directory ? undefined : openWithTarget.kind === "photo" ? "Photo Viewer" : openWithTarget.kind === "audio" || openWithTarget.kind === "video" ? "Media Player" : openWithTarget.kind === "archive" ? "Extract Here" : "Text Editor"}
+            builtInLabel={openWithTarget.directory ? undefined : openWithTarget.kind === "photo" ? "Photo Viewer" : openWithTarget.kind === "audio" || openWithTarget.kind === "video" ? "Media Player" : openWithTarget.kind === "archive" ? "Extract Here" : openWithTarget.kind === "pdf" ? "PDF Viewer" : "Text Editor"}
             onBuiltIn={
                 openWithTarget.directory
                     ? undefined
@@ -868,7 +882,7 @@ function BrowserTab({
         </>
     );
 
-    if (editing) {
+    if (editing || pdf) {
         return (
             <main className="flex h-full min-w-0 flex-col bg-background">
                 {tabBar}
@@ -880,30 +894,36 @@ function BrowserTab({
                             </div>
                         }
                     >
-                        <TextEditor
-                            key={editing.entry.path}
-                            entry={editing.entry}
-                            file={editing.file}
-                            onDirtyChange={(dirty) => markDirty(tab.id, dirty)}
-                            closeRequest={editorClose}
-                            onCancelClose={cancelEditorClose}
-                            onCloseTab={() => closeTab()}
-                            onNewTab={() => openTab(current)}
-                            onClose={() => {
-                                setEditing(null);
-                                void reload();
-                            }}
-                            onConfirmClose={(target) => {
-                                cancelEditorClose();
-                                markDirty(tab.id, false);
-                                if (target === "tab") closeTab(true);
-                                else {
-                                    setEditing(null);
-                                    void getCurrentWindow().close();
-                                }
-                            }}
-                            onOpenWith={() => setOpenWithTarget(editing.entry)}
-                        />
+                        {pdf ? (
+                            <PdfViewer key={pdf.path} path={pdf.path} name={pdf.name} onClose={() => setPdf(null)} />
+                        ) : (
+                            editing && (
+                                <TextEditor
+                                    key={editing.entry.path}
+                                    entry={editing.entry}
+                                    file={editing.file}
+                                    onDirtyChange={(dirty) => markDirty(tab.id, dirty)}
+                                    closeRequest={editorClose}
+                                    onCancelClose={cancelEditorClose}
+                                    onCloseTab={() => closeTab()}
+                                    onNewTab={() => openTab(current)}
+                                    onClose={() => {
+                                        setEditing(null);
+                                        void reload();
+                                    }}
+                                    onConfirmClose={(target) => {
+                                        cancelEditorClose();
+                                        markDirty(tab.id, false);
+                                        if (target === "tab") closeTab(true);
+                                        else {
+                                            setEditing(null);
+                                            void getCurrentWindow().close();
+                                        }
+                                    }}
+                                    onOpenWith={() => setOpenWithTarget(editing.entry)}
+                                />
+                            )
+                        )}
                     </Suspense>
                 </div>
                 {dialogs}

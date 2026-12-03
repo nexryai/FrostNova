@@ -19,6 +19,11 @@ under the pointer. Right-click an item or the empty area for available actions,
 or press the Menu key or Shift+F10. **Open With…** lists the applications that
 handle the item, including FrostNova's own viewer or editor.
 
+PDFs open in the current tab with a bundled PDF.js viewer, page navigation,
+and zoom. The viewer renders pages to a canvas and does not run document
+scripts, activate links or forms, or open attachments. It reads local PDFs
+up to 64 MiB and does not support password-protected PDFs.
+
 Drag across empty space to select items. Ctrl-click toggles individual items;
 Shift-click selects a range in display order. Middle-click a directory or choose
 **Open in New Tab** from its context menu. Choose **Add to Favorites** on a
