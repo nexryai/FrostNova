@@ -882,54 +882,48 @@ function BrowserTab({
         </>
     );
 
-    if (editing || pdf) {
-        return (
-            <main className="flex h-full min-w-0 flex-col bg-background">
-                {tabBar}
-                <div className="min-h-0 flex-1">
-                    <Suspense
-                        fallback={
-                            <div className="flex h-full items-center justify-center bg-background">
-                                <IconLoader2 className="size-5 animate-spin text-muted-foreground" />
-                            </div>
-                        }
-                    >
-                        {pdf ? (
-                            <PdfViewer key={pdf.path} path={pdf.path} name={pdf.name} onClose={() => setPdf(null)} />
-                        ) : (
-                            editing && (
-                                <TextEditor
-                                    key={editing.entry.path}
-                                    entry={editing.entry}
-                                    file={editing.file}
-                                    onDirtyChange={(dirty) => markDirty(tab.id, dirty)}
-                                    closeRequest={editorClose}
-                                    onCancelClose={cancelEditorClose}
-                                    onCloseTab={() => closeTab()}
-                                    onNewTab={() => openTab(current)}
-                                    onClose={() => {
-                                        setEditing(null);
-                                        void reload();
-                                    }}
-                                    onConfirmClose={(target) => {
-                                        cancelEditorClose();
-                                        markDirty(tab.id, false);
-                                        if (target === "tab") closeTab(true);
-                                        else {
-                                            setEditing(null);
-                                            void getCurrentWindow().close();
-                                        }
-                                    }}
-                                    onOpenWith={() => setOpenWithTarget(editing.entry)}
-                                />
-                            )
-                        )}
-                    </Suspense>
-                </div>
-                {dialogs}
-            </main>
-        );
-    }
+    const documentView = (editing || pdf) && (
+        <div className="min-h-0 flex-1">
+            <Suspense
+                fallback={
+                    <div className="flex h-full items-center justify-center bg-background">
+                        <IconLoader2 className="size-5 animate-spin text-muted-foreground" />
+                    </div>
+                }
+            >
+                {pdf ? (
+                    <PdfViewer key={pdf.path} path={pdf.path} name={pdf.name} onClose={() => setPdf(null)} />
+                ) : (
+                    editing && (
+                        <TextEditor
+                            key={editing.entry.path}
+                            entry={editing.entry}
+                            file={editing.file}
+                            onDirtyChange={(dirty) => markDirty(tab.id, dirty)}
+                            closeRequest={editorClose}
+                            onCancelClose={cancelEditorClose}
+                            onCloseTab={() => closeTab()}
+                            onNewTab={() => openTab(current)}
+                            onClose={() => {
+                                setEditing(null);
+                                void reload();
+                            }}
+                            onConfirmClose={(target) => {
+                                cancelEditorClose();
+                                markDirty(tab.id, false);
+                                if (target === "tab") closeTab(true);
+                                else {
+                                    setEditing(null);
+                                    void getCurrentWindow().close();
+                                }
+                            }}
+                            onOpenWith={() => setOpenWithTarget(editing.entry)}
+                        />
+                    )
+                )}
+            </Suspense>
+        </div>
+    );
 
     if (viewer?.kind === "photo") {
         const position = photos.findIndex((photo) => photo.path === viewer.path);
@@ -1048,6 +1042,10 @@ function BrowserTab({
     );
 
     const isGrid = settings.view === "grid";
+    const visitFromSidebar = (path: string) => {
+        if (editing || pdf) openTab(path);
+        else void visit(path);
+    };
     const sidebarDirectory = (key: string, path: string, label: string, icon: ReactNode) => (
         <ContextMenu key={key}>
             <ContextMenuTrigger
@@ -1056,7 +1054,7 @@ function BrowserTab({
                         variant="ghost"
                         title={path}
                         data-drop-path={path}
-                        onClick={() => void visit(path)}
+                        onClick={() => visitFromSidebar(path)}
                         onAuxClick={(event) => {
                             if (event.button === 1) openTab(path);
                         }}
@@ -1071,290 +1069,298 @@ function BrowserTab({
         </ContextMenu>
     );
 
+    const sidebar = (
+        <aside className="flex w-52 shrink-0 flex-col border-r bg-sidebar">
+            <div data-tauri-drag-region className="flex h-12 shrink-0 items-center gap-2 px-4 font-heading font-semibold">
+                <IconSnowflake className="pointer-events-none size-5 text-brand" />
+                <span className="pointer-events-none">FrostNova</span>
+            </div>
+            <nav className="flex flex-1 flex-col gap-0.5 overflow-y-auto px-2 pb-2">
+                <p className="px-2 pt-2 pb-1 text-xs font-medium text-muted-foreground">User Directories</p>
+                {places.filter((place) => place.icon !== "root").map((place) => sidebarDirectory(place.icon, place.path, place.label, <PlaceIcon name={place.icon} />))}
+                {settings.favorites.map((path) => sidebarDirectory(path, path, baseName(path), <IconStar />))}
+                <StorageVolumes
+                    root={sidebarDirectory("root", "/", "File System", <PlaceIcon name="root" />)}
+                    onVisit={visitFromSidebar}
+                    onUnmount={(path) => {
+                        if (currentRef.current === path || currentRef.current.startsWith(`${path}/`)) {
+                            void visit(places.find((place) => place.icon === "home")?.path ?? "/");
+                        }
+                    }}
+                />
+            </nav>
+            <div className="p-2">
+                <Button variant="ghost" className="w-full justify-start gap-2.5 font-normal" onClick={() => setSettingsOpen(true)}>
+                    <IconSettings />
+                    Settings
+                </Button>
+            </div>
+        </aside>
+    );
+
+    const browser = (
+        <>
+            <header data-tauri-drag-region className="flex h-12 shrink-0 items-center gap-1 border-b px-2">
+                <IconButton label="Back (Alt+Left)" disabled={history.position === 0} onClick={() => void step(-1)}>
+                    <IconArrowLeft />
+                </IconButton>
+                <IconButton label="Forward (Alt+Right)" disabled={history.position >= history.items.length - 1} onClick={() => void step(1)}>
+                    <IconArrowRight />
+                </IconButton>
+                <IconButton label="Parent directory (Alt+Up)" disabled={!listing?.parent} onClick={goParent}>
+                    <IconArrowUp />
+                </IconButton>
+                <form
+                    className="mx-1 min-w-0 flex-1"
+                    onSubmit={(event) => {
+                        event.preventDefault();
+                        void openLocation();
+                    }}
+                >
+                    <Input ref={locationRef} aria-label="Location" placeholder="Enter a directory path" spellCheck={false} value={location} onChange={(event) => setLocation(event.target.value)} className="font-mono text-xs" />
+                </form>
+                <IconButton
+                    label="Filter this directory (Ctrl+F)"
+                    pressed={filterOpen}
+                    onClick={() => {
+                        if (filterOpen) setFilter("");
+                        setFilterOpen(!filterOpen);
+                    }}
+                >
+                    <IconFilter />
+                </IconButton>
+                <ToggleGroup
+                    size="sm"
+                    value={[settings.view]}
+                    onValueChange={(value) => {
+                        const view = value[0] as "grid" | "list" | undefined;
+                        if (view) update({ view });
+                    }}
+                >
+                    <ToggleGroupItem value="grid" aria-label="Grid view">
+                        <IconLayoutGrid />
+                    </ToggleGroupItem>
+                    <ToggleGroupItem value="list" aria-label="List view">
+                        <IconList />
+                    </ToggleGroupItem>
+                </ToggleGroup>
+                <DropdownMenu>
+                    <DropdownMenuTrigger render={<Button variant="ghost" size="icon" aria-label="File actions" />}>
+                        <IconDotsVertical />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="w-60">
+                        <DropdownMenuItem onClick={() => setNameRequest({ mode: "new" })}>
+                            <IconFolderPlus />
+                            New Directory
+                            <DropdownMenuShortcut>Ctrl+Shift+N</DropdownMenuShortcut>
+                        </DropdownMenuItem>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem disabled={!selectedEntries.length} onClick={() => stage(false)}>
+                            <IconCopy />
+                            Copy
+                            <DropdownMenuShortcut>Ctrl+C</DropdownMenuShortcut>
+                        </DropdownMenuItem>
+                        <DropdownMenuItem disabled={!selectedEntries.length} onClick={() => stage(true)}>
+                            <IconScissors />
+                            Cut
+                            <DropdownMenuShortcut>Ctrl+X</DropdownMenuShortcut>
+                        </DropdownMenuItem>
+                        <DropdownMenuItem disabled={!clipboard || busy !== null} onClick={paste}>
+                            <IconClipboard />
+                            Paste
+                            <DropdownMenuShortcut>Ctrl+V</DropdownMenuShortcut>
+                        </DropdownMenuItem>
+                        <DropdownMenuItem disabled={!selectedEntry} onClick={() => selectedEntry && setNameRequest({ mode: "rename", entry: selectedEntry })}>
+                            <IconPencil />
+                            Rename Selected
+                            <DropdownMenuShortcut>F2</DropdownMenuShortcut>
+                        </DropdownMenuItem>
+                        <DropdownMenuItem disabled={!selectedEntry} onClick={() => selectedEntry && setOpenWithTarget(selectedEntry)}>
+                            <IconAppWindow />
+                            Open Selected With…
+                        </DropdownMenuItem>
+                        <DropdownMenuItem disabled={!selectedEntry} onClick={() => selectedEntry && setPropertiesTarget(selectedEntry)}>
+                            <IconInfoCircle />
+                            Properties
+                        </DropdownMenuItem>
+                        <DropdownMenuItem variant="destructive" disabled={!selectedEntries.length} onClick={() => setTrashTarget(selectedEntries)}>
+                            <IconTrash />
+                            Move Selected to Trash
+                            <DropdownMenuShortcut>Del</DropdownMenuShortcut>
+                        </DropdownMenuItem>
+                        <DropdownMenuItem variant="destructive" disabled={!selectedEntries.length} onClick={() => setDeleteTarget(selectedEntries)}>
+                            <IconTrashX />
+                            Delete Selected Permanently
+                            <DropdownMenuShortcut>Shift+Del</DropdownMenuShortcut>
+                        </DropdownMenuItem>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuCheckboxItem checked={settings.showHidden} onCheckedChange={toggleHidden}>
+                            Show Hidden Files
+                            <DropdownMenuShortcut>Ctrl+H</DropdownMenuShortcut>
+                        </DropdownMenuCheckboxItem>
+                        <DropdownMenuItem onClick={() => void reload()}>
+                            <IconRefresh />
+                            Reload Directory
+                            <DropdownMenuShortcut>F5</DropdownMenuShortcut>
+                        </DropdownMenuItem>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem onClick={() => setSettingsOpen(true)}>
+                            <IconSettings />
+                            Settings
+                            <DropdownMenuShortcut>Ctrl+,</DropdownMenuShortcut>
+                        </DropdownMenuItem>
+                    </DropdownMenuContent>
+                </DropdownMenu>
+            </header>
+
+            {filterOpen && (
+                <div className="flex shrink-0 items-center gap-1 border-b px-2 py-1.5">
+                    <Input ref={filterRef} autoFocus aria-label="Filter" placeholder="Filter files by name" value={filter} onChange={(event) => setFilter(event.target.value)} className="h-7" />
+                    <IconButton
+                        label="Close filter"
+                        onClick={() => {
+                            setFilter("");
+                            setFilterOpen(false);
+                        }}
+                    >
+                        <IconX />
+                    </IconButton>
+                </div>
+            )}
+
+            <ContextMenu>
+                <ContextMenuTrigger
+                    className="min-h-0 flex-1"
+                    onContextMenu={(event) => {
+                        const element = (event.target as HTMLElement).closest<HTMLElement>("[data-entry-path]");
+                        const entry = element ? (visible.find((entry) => entry.path === element.dataset.entryPath) ?? null) : null;
+                        setMenuEntry(entry);
+                        if (!entry || !selection.has(entry.path)) setSelected(entry?.path ?? null);
+                    }}
+                >
+                    <ScrollArea
+                        className={cn("h-full", dropTarget === current && "bg-brand/5 ring-2 ring-brand ring-inset")}
+                        data-drop-path={current}
+                        onPointerDown={(event) => {
+                            const element = event.target as HTMLElement;
+                            const viewport = element.closest<HTMLElement>('[data-slot="scroll-area-viewport"]');
+                            if (!viewport || element.closest("[data-entry-path]") || event.button !== 0 || event.pointerType === "touch") return;
+                            const base = event.ctrlKey || event.shiftKey ? selection : new Set<string>();
+                            marquee.current = { x: event.clientX, y: event.clientY, base, toggle: event.ctrlKey, viewport, scrollTop: viewport.scrollTop };
+                            if (!base.size) setSelected(null);
+                            viewport.focus({ preventScroll: true });
+                            event.currentTarget.setPointerCapture(event.pointerId);
+                            event.preventDefault();
+                        }}
+                    >
+                        {loadError ? (
+                            <Empty className="h-full">
+                                <EmptyHeader>
+                                    <EmptyMedia variant="icon">
+                                        <IconFolderX />
+                                    </EmptyMedia>
+                                    <EmptyTitle>This directory cannot be opened</EmptyTitle>
+                                    <EmptyDescription>{loadError}</EmptyDescription>
+                                </EmptyHeader>
+                            </Empty>
+                        ) : visible.length === 0 && listing ? (
+                            <Empty className="h-full min-h-64">
+                                <EmptyHeader>
+                                    <EmptyMedia variant="icon">{filter ? <IconFilter /> : <IconFolderOpen />}</EmptyMedia>
+                                    <EmptyTitle>{filter ? "No matching items" : "This directory is empty"}</EmptyTitle>
+                                    <EmptyDescription>{filter ? `Nothing here matches “${filter}”.` : "Drop files here to copy them into this directory."}</EmptyDescription>
+                                </EmptyHeader>
+                            </Empty>
+                        ) : (
+                            <div ref={itemsRef} className={cn("p-2", isGrid ? "grid grid-cols-[repeat(auto-fill,minmax(6.5rem,1fr))] gap-1" : "flex flex-col")}>
+                                {!isGrid && (
+                                    <div className="grid grid-cols-[minmax(0,1fr)_6rem_10rem] gap-3 px-2 pb-1 text-xs text-muted-foreground">
+                                        <span>Name</span>
+                                        <span className="text-right">Size</span>
+                                        <span>{groups ? "Date Added" : "Modified"}</span>
+                                    </div>
+                                )}
+                                {visible.map((entry, index) => {
+                                    const isSelected = selection.has(entry.path);
+                                    const isTarget = entry.directory && dropTarget === entry.path;
+                                    const isCut = clipboard?.cut && clipboard.paths.includes(entry.path);
+                                    const heading = groups?.get(index);
+                                    const date = groups ? entry.added : entry.modified;
+                                    return (
+                                        <Fragment key={entry.path}>
+                                            {heading && <h2 className="col-span-full border-b px-2 pt-3 pb-1.5 text-xs font-semibold text-muted-foreground">{heading}</h2>}
+                                            <div
+                                                data-index={index}
+                                                data-entry-path={entry.path}
+                                                data-drop-path={entry.directory ? entry.path : undefined}
+                                                title={entry.name}
+                                                onPointerDown={(event) => startDrag(event, entry)}
+                                                onClick={(event) => clickEntry(entry, event.ctrlKey, event.shiftKey)}
+                                                onAuxClick={(event) => {
+                                                    if (entry.directory && event.button === 1) openTab(entry.path);
+                                                }}
+                                                onDoubleClick={() => activate(entry)}
+                                                className={cn(
+                                                    "rounded-lg transition-colors select-none hover:bg-muted/70",
+                                                    isGrid ? "flex flex-col items-center gap-1.5 px-1.5 pt-2.5 pb-2 text-center" : "grid grid-cols-[minmax(0,1fr)_6rem_10rem] items-center gap-3 px-2 py-1.5",
+                                                    isSelected && "bg-brand/15 ring-1 ring-brand/40 hover:bg-brand/20",
+                                                    isTarget && "bg-brand/20 ring-2 ring-brand",
+                                                    isCut && "opacity-50",
+                                                    drag?.entry.path === entry.path && "opacity-40",
+                                                )}
+                                            >
+                                                {isGrid ? (
+                                                    <>
+                                                        <FileIcon entry={entry} className="size-12" />
+                                                        <span className="line-clamp-2 w-full text-xs break-all">{entry.name}</span>
+                                                    </>
+                                                ) : (
+                                                    <>
+                                                        <span className="flex min-w-0 items-center gap-2.5">
+                                                            <FileIcon entry={entry} className="size-5" />
+                                                            <span className="truncate">{entry.name}</span>
+                                                        </span>
+                                                        <span className="text-right text-xs text-muted-foreground tabular-nums">{entry.directory ? "—" : formatSize(entry.size)}</span>
+                                                        <span className="truncate text-xs text-muted-foreground tabular-nums">{date === null ? "—" : new Date(date).toLocaleString()}</span>
+                                                    </>
+                                                )}
+                                            </div>
+                                        </Fragment>
+                                    );
+                                })}
+                            </div>
+                        )}
+                    </ScrollArea>
+                </ContextMenuTrigger>
+                <ContextMenuContent className="w-64">{menuEntry ? itemMenu(menuEntry) : folderMenu}</ContextMenuContent>
+            </ContextMenu>
+
+            <footer className="flex h-8 shrink-0 items-center gap-2 border-t px-3 text-xs text-muted-foreground">
+                {busy && (
+                    <>
+                        <IconLoader2 className="size-3.5 animate-spin" />
+                        <span>{busy}</span>
+                        <Separator orientation="vertical" className="h-3" />
+                    </>
+                )}
+                <span className="truncate">{notice ?? (listing ? `${filter ? `${visible.length} of ` : ""}${entries.length} items${listing.skipped > 0 ? ` · ${listing.skipped} with unsupported names not shown` : ""}` : "")}</span>
+                {selectedEntries.length > 1 && <span className="ml-auto">{selectedEntries.length} selected</span>}
+                {selectedEntry && !selectedEntry.directory && (
+                    <span className="ml-auto shrink-0 tabular-nums">
+                        {selectedEntry.name} · {formatSize(selectedEntry.size)}
+                    </span>
+                )}
+            </footer>
+        </>
+    );
+
     return (
         <div className={cn("flex h-full", drag && "cursor-grabbing")}>
-            <aside className="flex w-52 shrink-0 flex-col border-r bg-sidebar">
-                <div data-tauri-drag-region className="flex h-12 shrink-0 items-center gap-2 px-4 font-heading font-semibold">
-                    <IconSnowflake className="pointer-events-none size-5 text-brand" />
-                    <span className="pointer-events-none">FrostNova</span>
-                </div>
-                <nav className="flex flex-1 flex-col gap-0.5 overflow-y-auto px-2 pb-2">
-                    <p className="px-2 pt-2 pb-1 text-xs font-medium text-muted-foreground">User Directories</p>
-                    {places.filter((place) => place.icon !== "root").map((place) => sidebarDirectory(place.icon, place.path, place.label, <PlaceIcon name={place.icon} />))}
-                    {settings.favorites.map((path) => sidebarDirectory(path, path, baseName(path), <IconStar />))}
-                    <StorageVolumes
-                        root={sidebarDirectory("root", "/", "File System", <PlaceIcon name="root" />)}
-                        onVisit={(path) => void visit(path)}
-                        onUnmount={(path) => {
-                            if (currentRef.current === path || currentRef.current.startsWith(`${path}/`)) {
-                                void visit(places.find((place) => place.icon === "home")?.path ?? "/");
-                            }
-                        }}
-                    />
-                </nav>
-                <div className="p-2">
-                    <Button variant="ghost" className="w-full justify-start gap-2.5 font-normal" onClick={() => setSettingsOpen(true)}>
-                        <IconSettings />
-                        Settings
-                    </Button>
-                </div>
-            </aside>
-
+            {sidebar}
             <main className="flex min-w-0 flex-1 flex-col bg-background">
                 {tabBar}
-                <header data-tauri-drag-region className="flex h-12 shrink-0 items-center gap-1 border-b px-2">
-                    <IconButton label="Back (Alt+Left)" disabled={history.position === 0} onClick={() => void step(-1)}>
-                        <IconArrowLeft />
-                    </IconButton>
-                    <IconButton label="Forward (Alt+Right)" disabled={history.position >= history.items.length - 1} onClick={() => void step(1)}>
-                        <IconArrowRight />
-                    </IconButton>
-                    <IconButton label="Parent directory (Alt+Up)" disabled={!listing?.parent} onClick={goParent}>
-                        <IconArrowUp />
-                    </IconButton>
-                    <form
-                        className="mx-1 min-w-0 flex-1"
-                        onSubmit={(event) => {
-                            event.preventDefault();
-                            void openLocation();
-                        }}
-                    >
-                        <Input ref={locationRef} aria-label="Location" placeholder="Enter a directory path" spellCheck={false} value={location} onChange={(event) => setLocation(event.target.value)} className="font-mono text-xs" />
-                    </form>
-                    <IconButton
-                        label="Filter this directory (Ctrl+F)"
-                        pressed={filterOpen}
-                        onClick={() => {
-                            if (filterOpen) setFilter("");
-                            setFilterOpen(!filterOpen);
-                        }}
-                    >
-                        <IconFilter />
-                    </IconButton>
-                    <ToggleGroup
-                        size="sm"
-                        value={[settings.view]}
-                        onValueChange={(value) => {
-                            const view = value[0] as "grid" | "list" | undefined;
-                            if (view) update({ view });
-                        }}
-                    >
-                        <ToggleGroupItem value="grid" aria-label="Grid view">
-                            <IconLayoutGrid />
-                        </ToggleGroupItem>
-                        <ToggleGroupItem value="list" aria-label="List view">
-                            <IconList />
-                        </ToggleGroupItem>
-                    </ToggleGroup>
-                    <DropdownMenu>
-                        <DropdownMenuTrigger render={<Button variant="ghost" size="icon" aria-label="File actions" />}>
-                            <IconDotsVertical />
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end" className="w-60">
-                            <DropdownMenuItem onClick={() => setNameRequest({ mode: "new" })}>
-                                <IconFolderPlus />
-                                New Directory
-                                <DropdownMenuShortcut>Ctrl+Shift+N</DropdownMenuShortcut>
-                            </DropdownMenuItem>
-                            <DropdownMenuSeparator />
-                            <DropdownMenuItem disabled={!selectedEntries.length} onClick={() => stage(false)}>
-                                <IconCopy />
-                                Copy
-                                <DropdownMenuShortcut>Ctrl+C</DropdownMenuShortcut>
-                            </DropdownMenuItem>
-                            <DropdownMenuItem disabled={!selectedEntries.length} onClick={() => stage(true)}>
-                                <IconScissors />
-                                Cut
-                                <DropdownMenuShortcut>Ctrl+X</DropdownMenuShortcut>
-                            </DropdownMenuItem>
-                            <DropdownMenuItem disabled={!clipboard || busy !== null} onClick={paste}>
-                                <IconClipboard />
-                                Paste
-                                <DropdownMenuShortcut>Ctrl+V</DropdownMenuShortcut>
-                            </DropdownMenuItem>
-                            <DropdownMenuItem disabled={!selectedEntry} onClick={() => selectedEntry && setNameRequest({ mode: "rename", entry: selectedEntry })}>
-                                <IconPencil />
-                                Rename Selected
-                                <DropdownMenuShortcut>F2</DropdownMenuShortcut>
-                            </DropdownMenuItem>
-                            <DropdownMenuItem disabled={!selectedEntry} onClick={() => selectedEntry && setOpenWithTarget(selectedEntry)}>
-                                <IconAppWindow />
-                                Open Selected With…
-                            </DropdownMenuItem>
-                            <DropdownMenuItem disabled={!selectedEntry} onClick={() => selectedEntry && setPropertiesTarget(selectedEntry)}>
-                                <IconInfoCircle />
-                                Properties
-                            </DropdownMenuItem>
-                            <DropdownMenuItem variant="destructive" disabled={!selectedEntries.length} onClick={() => setTrashTarget(selectedEntries)}>
-                                <IconTrash />
-                                Move Selected to Trash
-                                <DropdownMenuShortcut>Del</DropdownMenuShortcut>
-                            </DropdownMenuItem>
-                            <DropdownMenuItem variant="destructive" disabled={!selectedEntries.length} onClick={() => setDeleteTarget(selectedEntries)}>
-                                <IconTrashX />
-                                Delete Selected Permanently
-                                <DropdownMenuShortcut>Shift+Del</DropdownMenuShortcut>
-                            </DropdownMenuItem>
-                            <DropdownMenuSeparator />
-                            <DropdownMenuCheckboxItem checked={settings.showHidden} onCheckedChange={toggleHidden}>
-                                Show Hidden Files
-                                <DropdownMenuShortcut>Ctrl+H</DropdownMenuShortcut>
-                            </DropdownMenuCheckboxItem>
-                            <DropdownMenuItem onClick={() => void reload()}>
-                                <IconRefresh />
-                                Reload Directory
-                                <DropdownMenuShortcut>F5</DropdownMenuShortcut>
-                            </DropdownMenuItem>
-                            <DropdownMenuSeparator />
-                            <DropdownMenuItem onClick={() => setSettingsOpen(true)}>
-                                <IconSettings />
-                                Settings
-                                <DropdownMenuShortcut>Ctrl+,</DropdownMenuShortcut>
-                            </DropdownMenuItem>
-                        </DropdownMenuContent>
-                    </DropdownMenu>
-                </header>
-
-                {filterOpen && (
-                    <div className="flex shrink-0 items-center gap-1 border-b px-2 py-1.5">
-                        <Input ref={filterRef} autoFocus aria-label="Filter" placeholder="Filter files by name" value={filter} onChange={(event) => setFilter(event.target.value)} className="h-7" />
-                        <IconButton
-                            label="Close filter"
-                            onClick={() => {
-                                setFilter("");
-                                setFilterOpen(false);
-                            }}
-                        >
-                            <IconX />
-                        </IconButton>
-                    </div>
-                )}
-
-                <ContextMenu>
-                    <ContextMenuTrigger
-                        className="min-h-0 flex-1"
-                        onContextMenu={(event) => {
-                            const element = (event.target as HTMLElement).closest<HTMLElement>("[data-entry-path]");
-                            const entry = element ? (visible.find((entry) => entry.path === element.dataset.entryPath) ?? null) : null;
-                            setMenuEntry(entry);
-                            if (!entry || !selection.has(entry.path)) setSelected(entry?.path ?? null);
-                        }}
-                    >
-                        <ScrollArea
-                            className={cn("h-full", dropTarget === current && "bg-brand/5 ring-2 ring-brand ring-inset")}
-                            data-drop-path={current}
-                            onPointerDown={(event) => {
-                                const element = event.target as HTMLElement;
-                                const viewport = element.closest<HTMLElement>('[data-slot="scroll-area-viewport"]');
-                                if (!viewport || element.closest("[data-entry-path]") || event.button !== 0 || event.pointerType === "touch") return;
-                                const base = event.ctrlKey || event.shiftKey ? selection : new Set<string>();
-                                marquee.current = { x: event.clientX, y: event.clientY, base, toggle: event.ctrlKey, viewport, scrollTop: viewport.scrollTop };
-                                if (!base.size) setSelected(null);
-                                viewport.focus({ preventScroll: true });
-                                event.currentTarget.setPointerCapture(event.pointerId);
-                                event.preventDefault();
-                            }}
-                        >
-                            {loadError ? (
-                                <Empty className="h-full">
-                                    <EmptyHeader>
-                                        <EmptyMedia variant="icon">
-                                            <IconFolderX />
-                                        </EmptyMedia>
-                                        <EmptyTitle>This directory cannot be opened</EmptyTitle>
-                                        <EmptyDescription>{loadError}</EmptyDescription>
-                                    </EmptyHeader>
-                                </Empty>
-                            ) : visible.length === 0 && listing ? (
-                                <Empty className="h-full min-h-64">
-                                    <EmptyHeader>
-                                        <EmptyMedia variant="icon">{filter ? <IconFilter /> : <IconFolderOpen />}</EmptyMedia>
-                                        <EmptyTitle>{filter ? "No matching items" : "This directory is empty"}</EmptyTitle>
-                                        <EmptyDescription>{filter ? `Nothing here matches “${filter}”.` : "Drop files here to copy them into this directory."}</EmptyDescription>
-                                    </EmptyHeader>
-                                </Empty>
-                            ) : (
-                                <div ref={itemsRef} className={cn("p-2", isGrid ? "grid grid-cols-[repeat(auto-fill,minmax(6.5rem,1fr))] gap-1" : "flex flex-col")}>
-                                    {!isGrid && (
-                                        <div className="grid grid-cols-[minmax(0,1fr)_6rem_10rem] gap-3 px-2 pb-1 text-xs text-muted-foreground">
-                                            <span>Name</span>
-                                            <span className="text-right">Size</span>
-                                            <span>{groups ? "Date Added" : "Modified"}</span>
-                                        </div>
-                                    )}
-                                    {visible.map((entry, index) => {
-                                        const isSelected = selection.has(entry.path);
-                                        const isTarget = entry.directory && dropTarget === entry.path;
-                                        const isCut = clipboard?.cut && clipboard.paths.includes(entry.path);
-                                        const heading = groups?.get(index);
-                                        const date = groups ? entry.added : entry.modified;
-                                        return (
-                                            <Fragment key={entry.path}>
-                                                {heading && <h2 className="col-span-full border-b px-2 pt-3 pb-1.5 text-xs font-semibold text-muted-foreground">{heading}</h2>}
-                                                <div
-                                                    data-index={index}
-                                                    data-entry-path={entry.path}
-                                                    data-drop-path={entry.directory ? entry.path : undefined}
-                                                    title={entry.name}
-                                                    onPointerDown={(event) => startDrag(event, entry)}
-                                                    onClick={(event) => clickEntry(entry, event.ctrlKey, event.shiftKey)}
-                                                    onAuxClick={(event) => {
-                                                        if (entry.directory && event.button === 1) openTab(entry.path);
-                                                    }}
-                                                    onDoubleClick={() => activate(entry)}
-                                                    className={cn(
-                                                        "rounded-lg transition-colors select-none hover:bg-muted/70",
-                                                        isGrid ? "flex flex-col items-center gap-1.5 px-1.5 pt-2.5 pb-2 text-center" : "grid grid-cols-[minmax(0,1fr)_6rem_10rem] items-center gap-3 px-2 py-1.5",
-                                                        isSelected && "bg-brand/15 ring-1 ring-brand/40 hover:bg-brand/20",
-                                                        isTarget && "bg-brand/20 ring-2 ring-brand",
-                                                        isCut && "opacity-50",
-                                                        drag?.entry.path === entry.path && "opacity-40",
-                                                    )}
-                                                >
-                                                    {isGrid ? (
-                                                        <>
-                                                            <FileIcon entry={entry} className="size-12" />
-                                                            <span className="line-clamp-2 w-full text-xs break-all">{entry.name}</span>
-                                                        </>
-                                                    ) : (
-                                                        <>
-                                                            <span className="flex min-w-0 items-center gap-2.5">
-                                                                <FileIcon entry={entry} className="size-5" />
-                                                                <span className="truncate">{entry.name}</span>
-                                                            </span>
-                                                            <span className="text-right text-xs text-muted-foreground tabular-nums">{entry.directory ? "—" : formatSize(entry.size)}</span>
-                                                            <span className="truncate text-xs text-muted-foreground tabular-nums">{date === null ? "—" : new Date(date).toLocaleString()}</span>
-                                                        </>
-                                                    )}
-                                                </div>
-                                            </Fragment>
-                                        );
-                                    })}
-                                </div>
-                            )}
-                        </ScrollArea>
-                    </ContextMenuTrigger>
-                    <ContextMenuContent className="w-64">{menuEntry ? itemMenu(menuEntry) : folderMenu}</ContextMenuContent>
-                </ContextMenu>
-
-                <footer className="flex h-8 shrink-0 items-center gap-2 border-t px-3 text-xs text-muted-foreground">
-                    {busy && (
-                        <>
-                            <IconLoader2 className="size-3.5 animate-spin" />
-                            <span>{busy}</span>
-                            <Separator orientation="vertical" className="h-3" />
-                        </>
-                    )}
-                    <span className="truncate">{notice ?? (listing ? `${filter ? `${visible.length} of ` : ""}${entries.length} items${listing.skipped > 0 ? ` · ${listing.skipped} with unsupported names not shown` : ""}` : "")}</span>
-                    {selectedEntries.length > 1 && <span className="ml-auto">{selectedEntries.length} selected</span>}
-                    {selectedEntry && !selectedEntry.directory && (
-                        <span className="ml-auto shrink-0 tabular-nums">
-                            {selectedEntry.name} · {formatSize(selectedEntry.size)}
-                        </span>
-                    )}
-                </footer>
+                {documentView || browser}
             </main>
-
             {rectangle && <div className="pointer-events-none fixed z-40 border border-brand bg-brand/15" style={{ left: rectangle.x, top: rectangle.y, width: rectangle.width, height: rectangle.height }} />}
             {drag && (
                 <div className="pointer-events-none fixed z-50 flex max-w-72 items-center gap-2 rounded-lg bg-popover px-3 py-2 text-sm text-popover-foreground shadow-lg ring-1 ring-foreground/10" style={{ left: drag.x + 14, top: drag.y + 14 }}>

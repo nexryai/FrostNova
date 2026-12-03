@@ -251,6 +251,7 @@ export default function TextEditor({ entry, file, onClose, onOpenWith, onNewTab,
     useEffect(() => {
         if (confirmOpen) return;
         const handleKey = (event: KeyboardEvent) => {
+            if (document.querySelector('[role="dialog"][data-open], [role="alertdialog"][data-open]')) return;
             const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
             const ctrl = event.ctrlKey && !event.altKey && !event.metaKey;
             let action: (() => void) | null = null;
