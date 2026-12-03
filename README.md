@@ -2,8 +2,8 @@
 
 A file manager with a photo viewer and a local media player for Sway,
 Hyprland, and MangoWM. The interface is a Tauri window built with React and
-shadcn/ui. Every photo, video, audio file and archive that FrostNova opens is
-decoded by a sandboxed helper process, never by the window or its webview.
+shadcn/ui, and FrostNova ships as a single executable. Landlock blocks its
+network access.
 
 The file browser has place shortcuts, a location field, history, a folder
 filter, and grid and list views. Open a photo to browse other photos in the
@@ -21,30 +21,28 @@ folder containing the decompressed file.
 
 ## Build and launch
 
-Build the executables in Docker and keep them together. No Rust or Node.js
-toolchain, C compiler, or development package is needed on the host.
+Build the executable in Docker. No Rust or Node.js toolchain, C compiler, or
+development package is needed on the host.
 
 ```sh
 docker buildx build --target artifact --output type=local,dest=out .
-docker buildx build -f Dockerfile.ffmpeg --output type=local,dest=out .
 ./out/frostnova
 ```
 
-The first build runs formatting checks, ESLint, Clippy and the Rust tests
-before it produces `frostnova`, `frostnova-decoder` and `frostnova-ffmpeg`. If
-the default Docker network cannot reach the package registries, add
-`--network host`.
+The build runs formatting checks, ESLint, Clippy and the Rust tests before it
+produces `out/frostnova`, which embeds the interface. If the default Docker
+network cannot reach the package registries, add `--network host`. GitHub
+Actions builds the same executable for each push and pull request and uploads
+it as the `frostnova-linux-x86_64` artifact.
 
 The app accepts a file or folder path as its first argument. To launch it from
-a desktop menu, place all three executables in a directory in your `PATH` and
-copy `assets/org.ekuos.FrostNova.desktop` into
+a desktop menu, place `frostnova` in a directory in your `PATH` and copy
+`assets/me.nexryai.frostnova.desktop` into
 `${XDG_DATA_HOME:-$HOME/.local/share}/applications/`.
 
-The host needs WebKitGTK 4.1 and GTK 3. Audio plays through WebKitGTK's
-GStreamer output, so install the GStreamer base and good plugins for sound.
-Videos still play without an audio output. Rust crates and both decoder
-executables link statically. The FFmpeg image builds from the signed upstream
-source under the LGPL.
+The host needs Linux 6.7 or later with Landlock enabled, WebKitGTK 4.1 and
+GTK 3. WebKitGTK plays media and shows photos through GStreamer, so install
+the GStreamer base, good, and any other plugins your formats require.
 
 ## Shortcuts
 
@@ -70,11 +68,11 @@ M mutes. In the photo viewer, Left and Right show the previous or next photo.
 FrostNova uses one shadcn/ui design and does not load user stylesheets. Open
 **Settings** to choose a light, dark or system theme and to set the window
 opacity. Below 100%, the window background lets the desktop show through, so a
-compositor can blur it. The Wayland app ID is `org.ekuos.FrostNova`.
+compositor can blur it. The Wayland app ID is `me.nexryai.frostnova`.
 
 | Compositor | Blur configuration |
 | --- | --- |
-| SwayFX | `for_window [app_id="org.ekuos.FrostNova"] blur enable` |
+| SwayFX | `for_window [app_id="me.nexryai.frostnova"] blur enable` |
 | Hyprland | Enable `decoration:blur:enabled`. Transparent windows are blurred. |
 | MangoWM | Set `blur=1` in `config.conf`. |
 
@@ -84,30 +82,33 @@ keep the opacity at 100%.
 
 The window has no title bar. Drag the header to move it in floating mode.
 
-## Decoder isolation
+## Network restrictions
 
-Photo and media previews and archive extraction require Landlock ABI 6.
-The window passes the input as a read-only file descriptor to a fresh decoder
-process. The decoder closes extra descriptors, enforces Landlock, limits
-memory, and blocks socket creation with seccomp. For archive extraction, it
-can write to a temporary output folder. The decoder accepts only numeric
-arguments after its mode, so the window cannot pass options to FFmpeg.
+FrostNova does not use the network. Before it starts the window, it applies a
+Landlock ruleset that denies binding and connecting TCP sockets. The
+restriction also covers the WebKitGTK processes it starts. FrostNova refuses
+to start when the kernel cannot enforce Landlock ABI 4. Landlock does not
+cover UDP or Unix sockets, so D-Bus and the Wayland connection keep working.
+Development builds may connect only to the Vite server on port 1420.
 
-The webview receives only decoded data: bounded RGBA photos, fixed-size RGBA
-video frames at 24 frames per second and at most 960×540, and 48 kHz PCM
-audio. It draws frames on a canvas and schedules the samples with Web Audio.
-The content security policy blocks images and media elements, so WebKitGTK
-does not decode untrusted files. Seeking and speed changes restart the decoder
-at the new position, and speed changes keep the pitch.
+Files that FrostNova does not preview open in their default application.
+Because new processes inherit Landlock restrictions, a helper forked before
+the restrictions apply runs `xdg-open`. The helper accepts only absolute paths
+of regular files, so it cannot open URLs.
 
-Photo previews support PNG, JPEG, WebP, GIF, BMP, TIFF, and ICO. Animated
-photos show their first frame. Playback supports common MP4, WebM, Matroska,
-AVI, WAV, MP3, FLAC, Ogg and AAC files depending on the streams they contain.
+Photos load through Tauri's asset protocol, which serves only the photos you
+open in the viewer. They support the formats WebKitGTK renders, such as PNG,
+JPEG, GIF, WebP, AVIF, BMP and ICO. The GStreamer pipeline of WebKitGTK cannot
+read from the asset protocol, so FrostNova lets the interface load `file://`
+URLs and the content security policy allows them only in media elements.
+Playback supports the formats your GStreamer plugins decode. Archives are
+extracted in the FrostNova process. Entries that leave the destination folder,
+links and special files abort the extraction.
 
 ## Development
 
-The frontend lives in `src/`, the Tauri backend in `src-tauri/`, and the
-decoder in `crates/decoder/`. The video player interface comes from
+The frontend lives in `src/` and the Tauri backend in `src-tauri/`. The video
+player interface comes from
 [twilight-cloud](https://github.com/nexryai/twilight-cloud). Run checks in
 containers, for example:
 
