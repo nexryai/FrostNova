@@ -40,6 +40,7 @@ export type View = "grid" | "list";
 export type Accent = "sky" | "blue" | "violet" | "pink" | "rose" | "orange" | "amber" | "green" | "teal" | "slate";
 
 export interface Settings {
+    favorites: string[];
     theme: Theme;
     accent: Accent;
     showHidden: boolean;

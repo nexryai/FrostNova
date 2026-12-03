@@ -22,7 +22,7 @@ export function NameDialog({ title, description, action, initial, onSubmit, onCl
     const submit = async (event: FormEvent) => {
         event.preventDefault();
         if (name.trim() === "" || name === "." || name === ".." || name.includes("/")) {
-            setError("Enter a single file or folder name");
+            setError("Enter a single file or directory name");
             return;
         }
         setPending(true);

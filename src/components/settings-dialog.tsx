@@ -72,7 +72,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
                                 </Tooltip>
                             ))}
                         </ToggleGroup>
-                        <p className="text-xs leading-relaxed text-muted-foreground">Used for folders, the selection and other highlights.</p>
+                        <p className="text-xs leading-relaxed text-muted-foreground">Used for directories, the selection and other highlights.</p>
                     </div>
                     <Separator />
                     <div className="flex items-center justify-between gap-4">

@@ -21,7 +21,9 @@ pub fn transfer(source: &Path, directory: &Path, cut: bool) -> io::Result<()> {
             .canonicalize()?
             .starts_with(source.canonicalize()?)
     {
-        return Err(io::Error::other("A folder cannot be placed inside itself"));
+        return Err(io::Error::other(
+            "A directory cannot be placed inside itself",
+        ));
     }
     if !cut {
         return copy_tree(source, &target);

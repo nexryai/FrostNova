@@ -92,7 +92,7 @@ fn uid() -> u32 {
 fn config() -> Result<PathBuf, String> {
     dirs::config_dir()
         .map(|dir| dir.join("frostnova/network-drives.json"))
-        .ok_or_else(|| "The configuration folder is unavailable".to_owned())
+        .ok_or_else(|| "The configuration directory is unavailable".to_owned())
 }
 
 fn read_drives(path: &Path) -> Result<Vec<Drive>, String> {
@@ -133,7 +133,7 @@ pub async fn add_network_drive(drive: Drive) -> Result<Status, String> {
             return Err("Enter a name and a valid network share address.".to_owned());
         }
         let path = config()?;
-        let directory = path.parent().ok_or("Invalid configuration folder")?;
+        let directory = path.parent().ok_or("Invalid configuration directory")?;
         fs::create_dir_all(directory).map_err(|error| error.to_string())?;
         let lock = File::open(directory).map_err(|error| error.to_string())?;
         rustix::fs::flock(&lock, rustix::fs::FlockOperation::LockExclusive)

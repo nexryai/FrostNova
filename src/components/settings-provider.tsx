@@ -6,6 +6,7 @@ import { ACCENTS } from "@/lib/accent";
 import { api, errorMessage, type Settings } from "@/lib/api";
 
 const DEFAULTS: Settings = {
+    favorites: [],
     theme: "system",
     accent: "teal",
     showHidden: false,

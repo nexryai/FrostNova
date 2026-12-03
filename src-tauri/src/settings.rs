@@ -39,6 +39,7 @@ pub enum Accent {
 #[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
+    pub favorites: Vec<String>,
     pub theme: Theme,
     pub accent: Accent,
     pub show_hidden: bool,
@@ -48,6 +49,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            favorites: Vec::new(),
             theme: Theme::System,
             accent: Accent::default(),
             show_hidden: false,
@@ -75,7 +77,7 @@ pub async fn load_settings() -> Result<Settings, String> {
 pub async fn save_settings(settings: Settings) -> Result<Settings, String> {
     let saved = settings.clone();
     blocking(move || {
-        let path = path().ok_or("The configuration folder is unavailable")?;
+        let path = path().ok_or("The configuration directory is unavailable")?;
         let directory = path.parent().unwrap();
         fs::create_dir_all(directory).map_err(|error| error.to_string())?;
         let mut file = tempfile::NamedTempFile::new_in(directory).map_err(|e| e.to_string())?;

@@ -5,25 +5,31 @@ Hyprland, and MangoWM. The interface is a Tauri window built with React and
 shadcn/ui, and FrostNova ships as a single executable. Landlock and seccomp
 block its network access.
 
-The file browser has place shortcuts, a location field, history, a folder
+The file browser has place shortcuts, a location field, history, a directory
 filter, and grid and list views. Open a photo to browse other photos in the
-same folder. Open a video to play it in the video player, or an audio file to
-play it in the audio player, which queues the other audio files in the folder.
+same directory. Open a video to play it in the video player, or an audio file to
+play it in the audio player, which queues the other audio files in the directory.
 Text files open in the built-in editor, which highlights the syntax of common
 languages and formats. Other files open in their default application. Drag an
 item
-onto a folder or a place in the sidebar to move it. Hold Ctrl when you release
-it to copy instead. Dropping an item back into its own folder cancels the
-operation. Files dropped from another application are copied into the folder
+onto a directory or a place in the sidebar to move it. Hold Ctrl when you release
+it to copy instead. Dropping an item back into its own directory cancels the
+operation. Files dropped from another application are copied into the directory
 under the pointer. Right-click an item or the empty area for available actions,
 or press the Menu key or Shift+F10. **Open With…** lists the applications that
 handle the item, including FrostNova's own viewer or editor.
 
+Drag across empty space to select items. Ctrl-click toggles individual items;
+Shift-click selects a range in display order. Middle-click a directory or choose
+**Open in New Tab** from its context menu. Choose **Add to Favorites** on a
+directory (or on empty space for the current directory) to pin it beside the
+XDG directories. Right-click the shortcut to remove it.
+
 Double-click a ZIP, TAR, or compressed TAR archive to extract it into a new
-folder in the current directory. The folder uses the archive name without its
-extension, so `backup.tar.gz` becomes `backup/`. Existing files and folders are
+directory in the current directory. The directory uses the archive name without its
+extension, so `backup.tar.gz` becomes `backup/`. Existing files and directories are
 left untouched. Standalone gzip, bzip2, XZ, and Zstandard files extract to a
-folder containing the decompressed file.
+directory containing the decompressed file.
 
 ## Build and launch
 
@@ -41,7 +47,7 @@ network cannot reach the package registries, add `--network host`. GitHub
 Actions builds the same executable for each push and pull request and uploads
 it as the `frostnova-linux-x86_64` artifact.
 
-The app accepts a file or folder path as its first argument. To launch it from
+The app accepts a file or directory path as its first argument. To launch it from
 a desktop menu, place `frostnova` in a directory in your `PATH` and copy
 `assets/me.nexryai.frostnova.desktop` into
 `${XDG_DATA_HOME:-$HOME/.local/share}/applications/`.
@@ -55,17 +61,18 @@ the GStreamer base, good, and any other plugins your formats require.
 | Shortcut | Action |
 | --- | --- |
 | Ctrl+L | Edit the path |
-| Ctrl+F | Filter the current folder |
-| Alt+Left / Alt+Right / Alt+Up | Back, forward, or parent folder |
-| Arrow keys / Enter / Backspace | Select, open, or go to the parent folder |
-| Ctrl+C / Ctrl+X / Ctrl+V | Copy, cut, or paste one item within the window |
-| Ctrl+Shift+N | New folder |
+| Ctrl+F | Filter the current directory |
+| Alt+Left / Alt+Right / Alt+Up | Back, forward, or parent directory |
+| Arrow keys / Enter / Backspace | Select, open, or go to the parent directory |
+| Ctrl+A / Shift+Arrow | Select all visible items or extend the selection |
+| Ctrl+C / Ctrl+X / Ctrl+V | Copy, cut, or paste selected items across directories and tabs |
+| Ctrl+Shift+N | New directory |
 | F2 / Delete | Rename or move to Trash after confirmation |
 | Shift+Delete | Delete permanently after confirmation |
 | Menu / Shift+F10 | Open the context menu |
 | Ctrl+H / F5 | Toggle hidden files or reload |
 | Ctrl+, | Settings |
-| Ctrl+W | Close the window |
+| Ctrl+T / Ctrl+W | Open a tab / close the current tab (the window if it is the last tab) |
 | Esc | Close the viewer, clear the filter, or cancel a drag |
 
 In the players, Space plays or pauses, Left and Right seek by five seconds, and
@@ -79,7 +86,7 @@ it overwrites a file that another program changed.
 
 FrostNova uses one shadcn/ui design and does not load user stylesheets. Open
 **Settings** to choose a light, dark or system theme and an accent color for
-folders, the selection and other highlights. The Wayland app ID is
+directories, the selection and other highlights. The Wayland app ID is
 `me.nexryai.frostnova`.
 
 The window has no title bar. Drag the header to move it in floating mode.
@@ -119,7 +126,7 @@ modification time, permissions, and ownership. The `file` utility improves MIME
 detection, and `ffprobe` adds media duration, container, codecs, and stream
 details. On Fedora, install `file` and `ffmpeg-free` for this metadata.
 
-XDG user directories have dedicated icons. The configured Downloads folder
+XDG user directories have dedicated icons. The configured Downloads directory
 groups items into sections such as Today, Yesterday, and Last week in both
 views. Date Added uses the filesystem creation time, or the modification
 time if creation time is unavailable.
@@ -153,10 +160,10 @@ Playback supports the formats your GStreamer plugins decode.
 Archives are extracted by a child process that runs the same executable in a
 hidden extraction mode. It receives the archive as a read-only standard input
 and closes every other descriptor. Before it reads the archive, Landlock lets
-it write only inside a staging folder and read nothing else, seccomp blocks
+it write only inside a staging directory and read nothing else, seccomp blocks
 all sockets, and its address space is limited to 1 GiB. Entries that leave the
-staging folder, links and special files abort the extraction. FrostNova moves
-the staging folder into place only after the child succeeds.
+staging directory, links and special files abort the extraction. FrostNova moves
+the staging directory into place only after the child succeeds.
 
 ## Development
 

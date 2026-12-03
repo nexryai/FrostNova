@@ -1,6 +1,6 @@
 // An audio player in the style of twilight-cloud's VideoPlayer
 // (https://github.com/nexryai/twilight-cloud): the same progress bar, round
-// controls and speed menu, laid out for music with the folder as a queue.
+// controls and speed menu, laid out for music with the directory as a queue.
 import type React from "react";
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 
@@ -215,7 +215,7 @@ const AudioPlayer = forwardRef<HTMLMediaElement, AudioPlayerProps>(({ src, entry
                     <button
                         type="button"
                         aria-label={`Repeat: ${repeat}`}
-                        title={repeat === "off" ? "Repeat folder" : repeat === "all" ? "Repeat this track" : "Turn off repeat"}
+                        title={repeat === "off" ? "Repeat directory" : repeat === "all" ? "Repeat this track" : "Turn off repeat"}
                         onClick={() => setRepeat(repeat === "off" ? "all" : repeat === "all" ? "one" : "off")}
                         className={`relative flex h-10 w-10 items-center justify-center rounded-full transition-colors hover:bg-white/10 ${repeat === "off" ? "text-white/50" : "text-white"}`}
                     >
@@ -271,7 +271,7 @@ const AudioPlayer = forwardRef<HTMLMediaElement, AudioPlayerProps>(({ src, entry
             {/* Queue */}
             {tracks.length > 1 && (
                 <aside className="relative z-10 hidden w-72 shrink-0 flex-col border-l border-white/10 bg-black/20 pt-24 backdrop-blur-md lg:flex">
-                    <p className="px-5 pt-3 pb-3 text-sm font-medium text-gray-300">In This Folder</p>
+                    <p className="px-5 pt-3 pb-3 text-sm font-medium text-gray-300">In This Directory</p>
                     <div className="flex-1 overflow-y-auto px-2 pb-4">
                         {tracks.map((track, position) => {
                             const current = track.path === entry.path;

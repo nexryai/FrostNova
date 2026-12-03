@@ -220,7 +220,7 @@ mod tests {
             let too_large = super::EXTRACTION_MEMORY as usize;
             all([
                 (
-                    "create a folder",
+                    "create a directory",
                     fs::create_dir(output.join("nested")).is_ok(),
                 ),
                 (

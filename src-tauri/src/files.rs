@@ -289,7 +289,7 @@ pub fn resolve_location(text: String, base: String) -> Result<Resolved, String> 
 
 pub fn valid_name(name: &str) -> Result<&str, String> {
     if name.trim().is_empty() || matches!(name, "." | "..") || name.contains(['/', '\0']) {
-        Err("Enter a single file or folder name".to_owned())
+        Err("Enter a single file or directory name".to_owned())
     } else {
         Ok(name)
     }

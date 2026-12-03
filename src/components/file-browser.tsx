@@ -1,4 +1,4 @@
-import { Fragment, lazy, type ReactNode, type PointerEvent as ReactPointerEvent, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { Activity, Fragment, lazy, type ReactNode, type PointerEvent as ReactPointerEvent, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 
 import {
     IconAppWindow,
@@ -19,10 +19,12 @@ import {
     IconList,
     IconLoader2,
     IconPencil,
+    IconPlus,
     IconRefresh,
     IconScissors,
     IconSettings,
     IconSnowflake,
+    IconStar,
     IconTrash,
     IconTrashX,
     IconX,
@@ -73,7 +75,7 @@ function parentOf(path: string) {
     return index <= 0 ? "/" : path.slice(0, index);
 }
 
-/** Finds the folder under the pointer that accepts a drop. */
+/** Finds the directory under the pointer that accepts a drop. */
 function dropPathAt(x: number, y: number) {
     const element = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-drop-path]");
     return element?.dataset.dropPath ?? null;
@@ -88,7 +90,56 @@ function IconButton({ label, onClick, disabled, pressed, children }: { label: st
     );
 }
 
+type Clipboard = { paths: string[]; cut: boolean } | null;
+type Tab = { id: number; launch: Launch; path: string };
+
 export default function FileBrowser({ launch }: { launch: Launch }) {
+    const [tabs, setTabs] = useState<Tab[]>([{ id: 0, launch, path: launch.directory }]);
+    const [active, setActive] = useState(0);
+    const nextId = useRef(1);
+    const [clipboard, setClipboard] = useState<Clipboard>(null);
+    const openTab = (path: string) => {
+        const id = nextId.current++;
+        setTabs((tabs) => [...tabs, { id, launch: { directory: path, file: null }, path }]);
+        setActive(id);
+    };
+    const closeTab = (id: number) => {
+        if (tabs.length === 1) return void getCurrentWindow().close();
+        const index = tabs.findIndex((tab) => tab.id === id);
+        if (id === active) setActive((tabs[index + 1] ?? tabs[index - 1]).id);
+        setTabs((tabs) => tabs.filter((tab) => tab.id !== id));
+    };
+    const navigate = useCallback((id: number, path: string) => {
+        setTabs((tabs) => tabs.map((tab) => (tab.id === id ? { ...tab, path } : tab)));
+    }, []);
+    const tabBar = (
+        <nav aria-label="Directory tabs" className="flex shrink-0 items-center gap-1 overflow-x-auto border-b px-2 py-1">
+            {tabs.map((tab) => (
+                <div key={tab.id} className={cn("flex items-center rounded-md", tab.id === active && "bg-muted")}>
+                    <Button variant="ghost" size="sm" title={tab.path} aria-current={tab.id === active ? "page" : undefined} onClick={() => setActive(tab.id)}>
+                        <span className="max-w-40 truncate">{baseName(tab.path)}</span>
+                    </Button>
+                    {tabs.length > 1 && (
+                        <Button variant="ghost" size="icon-xs" aria-label={`Close tab ${tab.path}`} onClick={() => closeTab(tab.id)}>
+                            <IconX />
+                        </Button>
+                    )}
+                </div>
+            ))}
+            <IconButton label="New tab (Ctrl+T)" onClick={() => openTab(tabs.find((tab) => tab.id === active)?.path ?? launch.directory)}>
+                <IconPlus />
+            </IconButton>
+        </nav>
+    );
+    return tabs.map((tab) => (
+        <Activity key={tab.id} mode={tab.id === active ? "visible" : "hidden"}>
+            <BrowserTab tab={tab} navigate={navigate} tabBar={tabBar} openTab={openTab} closeTab={() => closeTab(tab.id)} clipboard={clipboard} setClipboard={setClipboard} />
+        </Activity>
+    ));
+}
+
+function BrowserTab({ tab, navigate, tabBar, openTab, closeTab, clipboard, setClipboard }: { tab: Tab; navigate: (id: number, path: string) => void; tabBar: ReactNode; openTab: (path: string) => void; closeTab: () => void; clipboard: Clipboard; setClipboard: (value: Clipboard) => void }) {
+    const { launch } = tab;
     const { settings, update } = useSettings();
     const [history, setHistory] = useState<History>({
         items: [launch.directory],
@@ -99,19 +150,21 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
     const [loadError, setLoadError] = useState<string | null>(null);
     const [places, setPlaces] = useState<Place[]>([]);
     const [location, setLocation] = useState(launch.directory);
-    const [selected, setSelected] = useState<string | null>(null);
+    const [selection, setSelection] = useState(new Set<string>());
+    const focus = useRef<string | null>(null);
+    const anchor = useRef<string | null>(null);
+    const setSelected = useCallback((path: string | null) => {
+        anchor.current = focus.current = path;
+        setSelection(new Set(path ? [path] : []));
+    }, []);
     const [filterOpen, setFilterOpen] = useState(false);
     const [filter, setFilter] = useState("");
-    const [clipboard, setClipboard] = useState<{
-        path: string;
-        cut: boolean;
-    } | null>(null);
     const [busy, setBusy] = useState<string | null>(null);
     const [notice, setNotice] = useState<string | null>(null);
     const [viewer, setViewer] = useState<Entry | null>(null);
     const [nameRequest, setNameRequest] = useState<NameRequest | null>(null);
-    const [trashTarget, setTrashTarget] = useState<Entry | null>(null);
-    const [deleteTarget, setDeleteTarget] = useState<Entry | null>(null);
+    const [trashTarget, setTrashTarget] = useState<Entry[] | null>(null);
+    const [deleteTarget, setDeleteTarget] = useState<Entry[] | null>(null);
     const [openWithTarget, setOpenWithTarget] = useState<Entry | null>(null);
     const [editing, setEditing] = useState<{
         entry: Entry;
@@ -127,6 +180,8 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
     const [propertiesTarget, setPropertiesTarget] = useState<Entry | null>(null);
     const itemsRef = useRef<HTMLDivElement>(null);
     const pending = useRef<PendingDrag | null>(null);
+    const marquee = useRef<{ x: number; y: number; base: Set<string>; toggle: boolean; viewport: HTMLElement; scrollTop: number } | null>(null);
+    const [rectangle, setRectangle] = useState<DOMRect | null>(null);
     const suppressClick = useRef(false);
     const currentRef = useRef(current);
     useEffect(() => {
@@ -141,19 +196,44 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
     const showDownloadGroups = listing?.downloads ?? false;
     const groups = useMemo(() => (showDownloadGroups ? downloadGroups(filtered) : null), [filtered, showDownloadGroups]);
     const visible = groups?.entries ?? filtered;
-    const selectedEntry = useMemo(() => entries.find((entry) => entry.path === selected) ?? null, [entries, selected]);
+    const selectedEntries = visible.filter((entry) => selection.has(entry.path));
+    const selectedEntry = selectedEntries.length === 1 ? selectedEntries[0] : null;
+    const selectItem = (path: string, ctrl: boolean, shift: boolean) => {
+        const from = visible.findIndex((entry) => entry.path === anchor.current);
+        if (shift && from >= 0) {
+            const to = visible.findIndex((entry) => entry.path === path);
+            const range = visible.slice(Math.min(from, to), Math.max(from, to) + 1);
+            setSelection(new Set([...(ctrl ? selection : []), ...range.map((entry) => entry.path)]));
+        } else if (ctrl) {
+            const next = new Set(selection);
+            if (!next.delete(path)) next.add(path);
+            setSelection(next);
+            anchor.current = path;
+        } else setSelected(path);
+        focus.current = path;
+    };
     const photos = useMemo(() => entries.filter((entry) => entry.kind === "photo"), [entries]);
     const tracks = useMemo(() => entries.filter((entry) => entry.kind === "audio"), [entries]);
+    const request = useRef(0);
 
     const show = useCallback(
         async (path: string, hidden = settings.showHidden) => {
-            const next = await api.listDirectory(path, hidden);
+            const id = ++request.current;
+            let next: Listing;
+            try {
+                next = await api.listDirectory(path, hidden);
+            } catch (error) {
+                if (request.current !== id) return null;
+                throw error;
+            }
+            if (request.current !== id) return null;
             setListing(next);
             setLoadError(null);
             setLocation(next.path);
+            navigate(tab.id, next.path);
             return next;
         },
-        [settings.showHidden],
+        [settings.showHidden, navigate, tab.id],
     );
 
     const reload = useCallback(
@@ -169,6 +249,7 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
         async (path: string) => {
             try {
                 const next = await show(path);
+                if (!next) return null;
                 setHistory((history) => {
                     const items = history.items.slice(0, history.position + 1);
                     if (items.at(-1) !== next.path) items.push(next.path);
@@ -184,14 +265,14 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
                 return null;
             }
         },
-        [show],
+        [show, setSelected],
     );
 
     const step = async (delta: number) => {
         const position = history.position + delta;
         if (position < 0 || position >= history.items.length) return;
         try {
-            await show(history.items[position]);
+            if (!(await show(history.items[position]))) return;
             setHistory({ ...history, position });
             setSelected(null);
             setViewer(null);
@@ -289,14 +370,14 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
     };
 
     const stage = (cut: boolean) => {
-        if (!selectedEntry || busy) return;
-        setClipboard({ path: selectedEntry.path, cut });
-        setNotice(`Ready to ${cut ? "move" : "copy"} “${selectedEntry.name}”`);
+        if (!selectedEntries.length || busy) return;
+        setClipboard({ paths: selectedEntries.map((entry) => entry.path), cut });
+        setNotice(`Ready to ${cut ? "move" : "copy"} ${selectedEntries.length} items`);
     };
 
     const paste = () => {
         if (!clipboard) return;
-        void transfer([clipboard.path], current, clipboard.cut, false, clipboard.cut);
+        void transfer(clipboard.paths, current, clipboard.cut, false, clipboard.cut);
     };
 
     const toggleHidden = () => update({ showHidden: !settings.showHidden });
@@ -310,20 +391,24 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
         reloadForHidden();
     }, [settings.showHidden]);
 
-    const remove = async (entry: Entry, permanently: boolean) => {
-        try {
-            await (permanently ? api.deleteEntry(entry.path) : api.trashEntry(entry.path));
-        } catch (error) {
-            toast.error(errorMessage(error));
-            return;
+    const remove = async (targets: Entry[], permanently: boolean) => {
+        const removed = new Set<string>();
+        for (const entry of targets) {
+            try {
+                await (permanently ? api.deleteEntry(entry.path) : api.trashEntry(entry.path));
+                removed.add(entry.path);
+            } catch (error) {
+                toast.error(errorMessage(error));
+                continue;
+            }
+            if (viewer?.path === entry.path) {
+                const list = viewer.kind === "photo" ? photos : tracks;
+                const index = list.findIndex((item) => item.path === entry.path);
+                const next = viewer.kind === "video" ? undefined : (list[index + 1] ?? list[index - 1]);
+                setViewer(next ?? null);
+            }
         }
-        if (viewer?.path === entry.path) {
-            const list = viewer.kind === "photo" ? photos : tracks;
-            const index = list.findIndex((item) => item.path === entry.path);
-            const next = viewer.kind === "video" ? undefined : (list[index + 1] ?? list[index - 1]);
-            setViewer(next ?? null);
-        }
-        if (clipboard?.path === entry.path) setClipboard(null);
+        if (clipboard?.paths.some((path) => removed.has(path))) setClipboard(null);
         void reload();
     };
 
@@ -336,13 +421,13 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
         }
     };
 
-    const moveSelection = (key: string) => {
+    const moveSelection = (key: string, shift: boolean, ctrl: boolean) => {
         if (visible.length === 0) return;
         let columns = 1;
         if (settings.view === "grid" && itemsRef.current) {
             columns = getComputedStyle(itemsRef.current).gridTemplateColumns.split(" ").filter(Boolean).length;
         }
-        const index = visible.findIndex((entry) => entry.path === selected);
+        const index = visible.findIndex((entry) => entry.path === focus.current);
         const delta = {
             ArrowLeft: -1,
             ArrowRight: 1,
@@ -371,12 +456,14 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
             }
         }
         const entry = visible[next];
-        setSelected(entry.path);
+        selectItem(entry.path, ctrl && shift, shift);
         itemsRef.current?.querySelector(`[data-index="${next}"]`)?.scrollIntoView({ block: "nearest" });
     };
 
     const cancelDrag = () => {
         pending.current = null;
+        marquee.current = null;
+        setRectangle(null);
         setDrag(null);
         setDropTarget(null);
     };
@@ -391,7 +478,7 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
         const editable = isEditable(event.target);
 
         if (key === "Escape") {
-            if (pending.current?.active) cancelDrag();
+            if (marquee.current || pending.current?.active) cancelDrag();
             else if (viewer) setViewer(null);
             else if (editable) {
                 setLocation(current);
@@ -412,11 +499,15 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
         }
         if (ctrl && (key === "w" || key === "q")) {
             event.preventDefault();
-            void getCurrentWindow().close();
+            if (key === "w") closeTab();
+            else void getCurrentWindow().close();
             return;
         }
         if (viewer) return;
-        if (ctrl && key === ",") {
+        if (ctrl && key === "t") {
+            event.preventDefault();
+            openTab(current);
+        } else if (ctrl && key === ",") {
             event.preventDefault();
             setSettingsOpen(true);
         } else if (ctrl && key === "l") {
@@ -435,6 +526,11 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
             void reload();
         } else if (editable) {
             return;
+        } else if (ctrl && key === "a") {
+            event.preventDefault();
+            setSelection(new Set(visible.map((entry) => entry.path)));
+            anchor.current = visible[0]?.path ?? null;
+            focus.current = visible.at(-1)?.path ?? null;
         } else if (ctrl && event.shiftKey && key === "n") {
             event.preventDefault();
             setNameRequest({ mode: "new" });
@@ -447,9 +543,9 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
         } else if (key === "F2" && selectedEntry) {
             setNameRequest({ mode: "rename", entry: selectedEntry });
         } else if (key === "ContextMenu" || (key === "F10" && event.shiftKey && !event.ctrlKey)) {
-            // Open the context menu of the selection, or of the folder.
+            // Open the context menu of the selection, or of the directory.
             event.preventDefault();
-            const target = (selected && itemsRef.current?.querySelector<HTMLElement>(`[data-entry-path="${CSS.escape(selected)}"]`)) || itemsRef.current;
+            const target = (focus.current && itemsRef.current?.querySelector<HTMLElement>(`[data-entry-path="${CSS.escape(focus.current)}"]`)) || itemsRef.current;
             if (target) {
                 const bounds = target.getBoundingClientRect();
                 target.dispatchEvent(
@@ -462,28 +558,51 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
                     }),
                 );
             }
-        } else if (key === "Delete" && event.shiftKey && selectedEntry) {
-            setDeleteTarget(selectedEntry);
-        } else if (key === "Delete" && selectedEntry) {
-            setTrashTarget(selectedEntry);
+        } else if (key === "Delete" && selectedEntries.length) {
+            (event.shiftKey ? setDeleteTarget : setTrashTarget)(selectedEntries);
         } else if (key === "Enter" && selectedEntry) {
             activate(selectedEntry);
         } else if (key === "Backspace") {
             goParent();
         } else if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(key)) {
             event.preventDefault();
-            moveSelection(key);
+            moveSelection(key, event.shiftKey, event.ctrlKey);
         }
     });
 
     // Moves and copies within the window use pointer events, so they do not
     // depend on the webview's drag and drop handling.
     const handlePointerMove = useEffectEvent((event: PointerEvent) => {
+        const area = marquee.current;
+        if (area) {
+            const bounds = area.viewport.getBoundingClientRect();
+            const y = Math.max(bounds.top, Math.min(event.clientY, bounds.bottom));
+            const x = Math.max(bounds.left, Math.min(event.clientX, bounds.right));
+            area.viewport.scrollTop += event.clientY - y;
+            const startY = area.y + area.scrollTop - area.viewport.scrollTop;
+            const rect = new DOMRect(Math.min(x, area.x), Math.min(y, startY), Math.abs(x - area.x), Math.abs(y - startY));
+            const next = new Set(area.base);
+            let first: string | null = null;
+            for (const item of itemsRef.current?.querySelectorAll<HTMLElement>("[data-entry-path]") ?? []) {
+                const box = item.getBoundingClientRect();
+                if (box.left >= rect.right || box.right <= rect.left || box.top >= rect.bottom || box.bottom <= rect.top) continue;
+                const path = item.dataset.entryPath;
+                if (!path) continue;
+                first ??= path;
+                if (!area.toggle || !next.delete(path)) next.add(path);
+            }
+            focus.current = first;
+            if (!area.base.size) anchor.current = first;
+            setSelection(next);
+            setRectangle(new DOMRect(rect.x, Math.max(bounds.top, rect.y), rect.width, Math.max(0, rect.bottom - Math.max(bounds.top, rect.y))));
+            return;
+        }
         const start = pending.current;
         if (!start) return;
         if (!start.active && Math.hypot(event.clientX - start.x, event.clientY - start.y) < DRAG_THRESHOLD) {
             return;
         }
+        if (!start.active && !selection.has(start.entry.path)) setSelected(start.entry.path);
         start.active = true;
         const target = dropPathAt(event.clientX, event.clientY);
         const source = start.entry.path;
@@ -497,6 +616,10 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
     });
 
     const handlePointerUp = useEffectEvent((event: PointerEvent) => {
+        if (event.type === "pointercancel" || marquee.current) {
+            cancelDrag();
+            return;
+        }
         const start = pending.current;
         pending.current = null;
         if (!start?.active) return;
@@ -504,7 +627,8 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
         const target = dropPathAt(event.clientX, event.clientY);
         setDrag(null);
         setDropTarget(null);
-        if (target) void transfer([start.entry.path], target, !event.ctrlKey, true);
+        const paths = selection.has(start.entry.path) ? selectedEntries.map((entry) => entry.path) : [start.entry.path];
+        if (target && !paths.includes(target)) void transfer(paths, target, !event.ctrlKey, true);
     });
 
     const handleExternalDrop = useEffectEvent((payload: DragDropEvent) => {
@@ -526,12 +650,15 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
         }
     });
 
+    const launched = useRef(false);
     const openLaunchFile = useEffectEvent((first: Listing) => {
+        if (launched.current) return;
+        launched.current = true;
         const entry = first.entries.find((entry) => entry.path === launch.file);
         if (entry) activate(entry);
     });
 
-    // biome-ignore lint/correctness/useExhaustiveDependencies: The initial folder loads once; later loads come from navigation.
+    // biome-ignore lint/correctness/useExhaustiveDependencies: The initial directory loads once; later loads come from navigation.
     useEffect(() => {
         api.places()
             .then((places) => setPlaces(places))
@@ -579,18 +706,18 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
         };
     };
 
-    const clickEntry = (entry: Entry) => {
+    const clickEntry = (entry: Entry, ctrl: boolean, shift: boolean) => {
         if (suppressClick.current) {
             suppressClick.current = false;
             return;
         }
-        setSelected(entry.path);
+        selectItem(entry.path, ctrl, shift);
     };
 
     const nameDialog = nameRequest && (
         <NameDialog
-            title={nameRequest.mode === "new" ? "New Folder" : "Rename"}
-            description={nameRequest.mode === "new" ? `Create a folder in ${baseName(current)}.` : `Enter a new name for “${nameRequest.entry.name}”.`}
+            title={nameRequest.mode === "new" ? "New Directory" : "Rename"}
+            description={nameRequest.mode === "new" ? `Create a directory in ${baseName(current)}.` : `Enter a new name for “${nameRequest.entry.name}”.`}
             action={nameRequest.mode === "new" ? "Create" : "Rename"}
             initial={nameRequest.mode === "new" ? "" : nameRequest.entry.name}
             onSubmit={async (name) => {
@@ -610,8 +737,8 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
         <AlertDialog open={trashTarget !== null} onOpenChange={(open) => !open && setTrashTarget(null)}>
             <AlertDialogContent>
                 <AlertDialogHeader>
-                    <AlertDialogTitle>Move “{trashTarget?.name}” to Trash?</AlertDialogTitle>
-                    <AlertDialogDescription>You can restore it from the Trash later.</AlertDialogDescription>
+                    <AlertDialogTitle>Move {trashTarget?.length === 1 ? `“${trashTarget[0].name}”` : `${trashTarget?.length} items`} to Trash?</AlertDialogTitle>
+                    <AlertDialogDescription>You can restore these items from the Trash later.</AlertDialogDescription>
                 </AlertDialogHeader>
                 <AlertDialogFooter>
                     <AlertDialogCancel autoFocus>Cancel</AlertDialogCancel>
@@ -634,9 +761,9 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
         <AlertDialog open={deleteTarget !== null} onOpenChange={(open) => !open && setDeleteTarget(null)}>
             <AlertDialogContent>
                 <AlertDialogHeader>
-                    <AlertDialogTitle>Permanently delete “{deleteTarget?.name}”?</AlertDialogTitle>
+                    <AlertDialogTitle>Permanently delete {deleteTarget?.length === 1 ? `“${deleteTarget[0].name}”` : `${deleteTarget?.length} items`}?</AlertDialogTitle>
                     <AlertDialogDescription>
-                        {deleteTarget?.directory ? "The folder and everything in it will be deleted. " : ""}
+                        {deleteTarget?.some((entry) => entry.directory) ? "Selected directories and their contents will be deleted. " : ""}
                         This cannot be undone.
                     </AlertDialogDescription>
                 </AlertDialogHeader>
@@ -715,7 +842,7 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
         const position = photos.findIndex((photo) => photo.path === viewer.path);
         return (
             <>
-                <PhotoViewer entry={viewer} position={Math.max(0, position)} count={photos.length} onClose={() => setViewer(null)} onStep={stepPhoto} onTrash={() => setTrashTarget(viewer)} />
+                <PhotoViewer entry={viewer} position={Math.max(0, position)} count={photos.length} onClose={() => setViewer(null)} onStep={stepPhoto} onTrash={() => setTrashTarget([viewer])} />
                 {dialogs}
             </>
         );
@@ -732,28 +859,46 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
                         setViewer(entry);
                     }}
                     onClose={() => setViewer(null)}
-                    onTrash={() => setTrashTarget(viewer)}
+                    onTrash={() => setTrashTarget([viewer])}
                 />
                 {dialogs}
             </>
         );
     }
 
+    const toggleFavorite = (path: string) => update({ favorites: settings.favorites.includes(path) ? settings.favorites.filter((item) => item !== path) : [...settings.favorites, path] });
+    const directoryActions = (path: string) => (
+        <>
+            <ContextMenuItem onClick={() => openTab(path)}>
+                <IconPlus />
+                Open in New Tab
+            </ContextMenuItem>
+            <ContextMenuItem onClick={() => toggleFavorite(path)}>
+                <IconStar />
+                {settings.favorites.includes(path) ? "Remove from Favorites" : "Add to Favorites"}
+            </ContextMenuItem>
+        </>
+    );
     const itemMenu = (entry: Entry) => (
         <>
-            <ContextMenuItem onClick={() => activate(entry)}>
-                {entry.directory ? <IconFolderOpen /> : entry.kind ? <IconEye /> : <IconExternalLink />}
-                Open
-            </ContextMenuItem>
-            <ContextMenuItem onClick={() => setOpenWithTarget(entry)}>
-                <IconAppWindow />
-                Open With…
-            </ContextMenuItem>
-            <ContextMenuItem onClick={() => setPropertiesTarget(entry)}>
-                <IconInfoCircle />
-                Properties
-            </ContextMenuItem>
-            <ContextMenuSeparator />
+            {selectedEntry && (
+                <>
+                    {entry.directory && directoryActions(entry.path)}
+                    <ContextMenuItem onClick={() => activate(entry)}>
+                        {entry.directory ? <IconFolderOpen /> : entry.kind ? <IconEye /> : <IconExternalLink />}
+                        Open
+                    </ContextMenuItem>
+                    <ContextMenuItem onClick={() => setOpenWithTarget(entry)}>
+                        <IconAppWindow />
+                        Open With…
+                    </ContextMenuItem>
+                    <ContextMenuItem onClick={() => setPropertiesTarget(entry)}>
+                        <IconInfoCircle />
+                        Properties
+                    </ContextMenuItem>
+                    <ContextMenuSeparator />
+                </>
+            )}
             <ContextMenuItem onClick={() => stage(true)}>
                 <IconScissors />
                 Cut
@@ -764,18 +909,18 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
                 Copy
                 <ContextMenuShortcut>Ctrl+C</ContextMenuShortcut>
             </ContextMenuItem>
-            <ContextMenuItem onClick={() => setNameRequest({ mode: "rename", entry })}>
+            <ContextMenuItem disabled={!selectedEntry} onClick={() => setNameRequest({ mode: "rename", entry })}>
                 <IconPencil />
                 Rename
                 <ContextMenuShortcut>F2</ContextMenuShortcut>
             </ContextMenuItem>
             <ContextMenuSeparator />
-            <ContextMenuItem variant="destructive" onClick={() => setTrashTarget(entry)}>
+            <ContextMenuItem variant="destructive" onClick={() => setTrashTarget(selectedEntries)}>
                 <IconTrash />
                 Move to Trash
                 <ContextMenuShortcut>Del</ContextMenuShortcut>
             </ContextMenuItem>
-            <ContextMenuItem variant="destructive" onClick={() => setDeleteTarget(entry)}>
+            <ContextMenuItem variant="destructive" onClick={() => setDeleteTarget(selectedEntries)}>
                 <IconTrashX />
                 Delete Permanently
                 <ContextMenuShortcut>Shift+Del</ContextMenuShortcut>
@@ -785,9 +930,10 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
 
     const folderMenu = (
         <>
+            {directoryActions(current)}
             <ContextMenuItem onClick={() => setNameRequest({ mode: "new" })}>
                 <IconFolderPlus />
-                New Folder
+                New Directory
                 <ContextMenuShortcut>Ctrl+Shift+N</ContextMenuShortcut>
             </ContextMenuItem>
             <ContextMenuItem disabled={!clipboard || busy !== null} onClick={paste}>
@@ -802,13 +948,35 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
             </ContextMenuCheckboxItem>
             <ContextMenuItem onClick={() => void reload()}>
                 <IconRefresh />
-                Reload Folder
+                Reload Directory
                 <ContextMenuShortcut>F5</ContextMenuShortcut>
             </ContextMenuItem>
         </>
     );
 
     const isGrid = settings.view === "grid";
+    const sidebarDirectory = (key: string, path: string, label: string, icon: ReactNode) => (
+        <ContextMenu key={key}>
+            <ContextMenuTrigger
+                render={
+                    <Button
+                        variant="ghost"
+                        title={path}
+                        data-drop-path={path}
+                        onClick={() => void visit(path)}
+                        onAuxClick={(event) => {
+                            if (event.button === 1) openTab(path);
+                        }}
+                        className={cn("justify-start gap-2.5 font-normal", current === path && "bg-muted font-medium", dropTarget === path && "ring-2 ring-brand")}
+                    />
+                }
+            >
+                {icon}
+                <span className="truncate">{label}</span>
+            </ContextMenuTrigger>
+            <ContextMenuContent>{directoryActions(path)}</ContextMenuContent>
+        </ContextMenu>
+    );
 
     return (
         <div className={cn("flex h-full", drag && "cursor-grabbing")}>
@@ -818,29 +986,11 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
                     <span className="pointer-events-none">FrostNova</span>
                 </div>
                 <nav className="flex flex-1 flex-col gap-0.5 overflow-y-auto px-2 pb-2">
-                    <p className="px-2 pt-2 pb-1 text-xs font-medium text-muted-foreground">User Folders</p>
-                    {places
-                        .filter((place) => place.icon !== "root")
-                        .map((place) => (
-                            <Button
-                                key={place.icon}
-                                variant="ghost"
-                                data-drop-path={place.path}
-                                data-active={current === place.path}
-                                className={cn("justify-start gap-2.5 font-normal data-[active=true]:bg-muted data-[active=true]:font-medium", dropTarget === place.path && "ring-2 ring-brand")}
-                                onClick={() => void visit(place.path)}
-                            >
-                                <PlaceIcon name={place.icon} />
-                                {place.label}
-                            </Button>
-                        ))}
+                    <p className="px-2 pt-2 pb-1 text-xs font-medium text-muted-foreground">User Directories</p>
+                    {places.filter((place) => place.icon !== "root").map((place) => sidebarDirectory(place.icon, place.path, place.label, <PlaceIcon name={place.icon} />))}
+                    {settings.favorites.map((path) => sidebarDirectory(path, path, baseName(path), <IconStar />))}
                     <StorageVolumes
-                        root={
-                            <Button variant="ghost" data-drop-path="/" data-active={current === "/"} className={cn("justify-start gap-2.5 font-normal data-[active=true]:bg-muted data-[active=true]:font-medium", dropTarget === "/" && "ring-2 ring-brand")} onClick={() => void visit("/")}>
-                                <PlaceIcon name="root" />
-                                File System
-                            </Button>
-                        }
+                        root={sidebarDirectory("root", "/", "File System", <PlaceIcon name="root" />)}
                         onVisit={(path) => void visit(path)}
                         onUnmount={(path) => {
                             if (currentRef.current === path || currentRef.current.startsWith(`${path}/`)) {
@@ -858,6 +1008,7 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
             </aside>
 
             <main className="flex min-w-0 flex-1 flex-col bg-background">
+                {tabBar}
                 <header data-tauri-drag-region className="flex h-12 shrink-0 items-center gap-1 border-b px-2">
                     <IconButton label="Back (Alt+Left)" disabled={history.position === 0} onClick={() => void step(-1)}>
                         <IconArrowLeft />
@@ -865,7 +1016,7 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
                     <IconButton label="Forward (Alt+Right)" disabled={history.position >= history.items.length - 1} onClick={() => void step(1)}>
                         <IconArrowRight />
                     </IconButton>
-                    <IconButton label="Parent folder (Alt+Up)" disabled={!listing?.parent} onClick={goParent}>
+                    <IconButton label="Parent directory (Alt+Up)" disabled={!listing?.parent} onClick={goParent}>
                         <IconArrowUp />
                     </IconButton>
                     <form
@@ -875,10 +1026,10 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
                             void openLocation();
                         }}
                     >
-                        <Input ref={locationRef} aria-label="Location" placeholder="Enter a folder path" spellCheck={false} value={location} onChange={(event) => setLocation(event.target.value)} className="font-mono text-xs" />
+                        <Input ref={locationRef} aria-label="Location" placeholder="Enter a directory path" spellCheck={false} value={location} onChange={(event) => setLocation(event.target.value)} className="font-mono text-xs" />
                     </form>
                     <IconButton
-                        label="Filter this folder (Ctrl+F)"
+                        label="Filter this directory (Ctrl+F)"
                         pressed={filterOpen}
                         onClick={() => {
                             if (filterOpen) setFilter("");
@@ -909,16 +1060,16 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
                         <DropdownMenuContent align="end" className="w-60">
                             <DropdownMenuItem onClick={() => setNameRequest({ mode: "new" })}>
                                 <IconFolderPlus />
-                                New Folder
+                                New Directory
                                 <DropdownMenuShortcut>Ctrl+Shift+N</DropdownMenuShortcut>
                             </DropdownMenuItem>
                             <DropdownMenuSeparator />
-                            <DropdownMenuItem disabled={!selectedEntry} onClick={() => stage(false)}>
+                            <DropdownMenuItem disabled={!selectedEntries.length} onClick={() => stage(false)}>
                                 <IconCopy />
                                 Copy
                                 <DropdownMenuShortcut>Ctrl+C</DropdownMenuShortcut>
                             </DropdownMenuItem>
-                            <DropdownMenuItem disabled={!selectedEntry} onClick={() => stage(true)}>
+                            <DropdownMenuItem disabled={!selectedEntries.length} onClick={() => stage(true)}>
                                 <IconScissors />
                                 Cut
                                 <DropdownMenuShortcut>Ctrl+X</DropdownMenuShortcut>
@@ -941,12 +1092,12 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
                                 <IconInfoCircle />
                                 Properties
                             </DropdownMenuItem>
-                            <DropdownMenuItem variant="destructive" disabled={!selectedEntry} onClick={() => selectedEntry && setTrashTarget(selectedEntry)}>
+                            <DropdownMenuItem variant="destructive" disabled={!selectedEntries.length} onClick={() => setTrashTarget(selectedEntries)}>
                                 <IconTrash />
                                 Move Selected to Trash
                                 <DropdownMenuShortcut>Del</DropdownMenuShortcut>
                             </DropdownMenuItem>
-                            <DropdownMenuItem variant="destructive" disabled={!selectedEntry} onClick={() => selectedEntry && setDeleteTarget(selectedEntry)}>
+                            <DropdownMenuItem variant="destructive" disabled={!selectedEntries.length} onClick={() => setDeleteTarget(selectedEntries)}>
                                 <IconTrashX />
                                 Delete Selected Permanently
                                 <DropdownMenuShortcut>Shift+Del</DropdownMenuShortcut>
@@ -958,7 +1109,7 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
                             </DropdownMenuCheckboxItem>
                             <DropdownMenuItem onClick={() => void reload()}>
                                 <IconRefresh />
-                                Reload Folder
+                                Reload Directory
                                 <DropdownMenuShortcut>F5</DropdownMenuShortcut>
                             </DropdownMenuItem>
                             <DropdownMenuSeparator />
@@ -993,16 +1144,22 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
                             const element = (event.target as HTMLElement).closest<HTMLElement>("[data-entry-path]");
                             const entry = element ? (visible.find((entry) => entry.path === element.dataset.entryPath) ?? null) : null;
                             setMenuEntry(entry);
-                            setSelected(entry?.path ?? null);
+                            if (!entry || !selection.has(entry.path)) setSelected(entry?.path ?? null);
                         }}
                     >
                         <ScrollArea
                             className={cn("h-full", dropTarget === current && "bg-brand/5 ring-2 ring-brand ring-inset")}
                             data-drop-path={current}
                             onPointerDown={(event) => {
-                                if (!(event.target as HTMLElement).closest("[data-entry-path]")) {
-                                    setSelected(null);
-                                }
+                                const element = event.target as HTMLElement;
+                                const viewport = element.closest<HTMLElement>('[data-slot="scroll-area-viewport"]');
+                                if (!viewport || element.closest("[data-entry-path]") || event.button !== 0 || event.pointerType === "touch") return;
+                                const base = event.ctrlKey || event.shiftKey ? selection : new Set<string>();
+                                marquee.current = { x: event.clientX, y: event.clientY, base, toggle: event.ctrlKey, viewport, scrollTop: viewport.scrollTop };
+                                if (!base.size) setSelected(null);
+                                viewport.focus({ preventScroll: true });
+                                event.currentTarget.setPointerCapture(event.pointerId);
+                                event.preventDefault();
                             }}
                         >
                             {loadError ? (
@@ -1011,7 +1168,7 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
                                         <EmptyMedia variant="icon">
                                             <IconFolderX />
                                         </EmptyMedia>
-                                        <EmptyTitle>This folder cannot be opened</EmptyTitle>
+                                        <EmptyTitle>This directory cannot be opened</EmptyTitle>
                                         <EmptyDescription>{loadError}</EmptyDescription>
                                     </EmptyHeader>
                                 </Empty>
@@ -1019,8 +1176,8 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
                                 <Empty className="h-full min-h-64">
                                     <EmptyHeader>
                                         <EmptyMedia variant="icon">{filter ? <IconFilter /> : <IconFolderOpen />}</EmptyMedia>
-                                        <EmptyTitle>{filter ? "No matching items" : "This folder is empty"}</EmptyTitle>
-                                        <EmptyDescription>{filter ? `Nothing here matches “${filter}”.` : "Drop files here to copy them into this folder."}</EmptyDescription>
+                                        <EmptyTitle>{filter ? "No matching items" : "This directory is empty"}</EmptyTitle>
+                                        <EmptyDescription>{filter ? `Nothing here matches “${filter}”.` : "Drop files here to copy them into this directory."}</EmptyDescription>
                                     </EmptyHeader>
                                 </Empty>
                             ) : (
@@ -1033,9 +1190,9 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
                                         </div>
                                     )}
                                     {visible.map((entry, index) => {
-                                        const isSelected = entry.path === selected;
+                                        const isSelected = selection.has(entry.path);
                                         const isTarget = entry.directory && dropTarget === entry.path;
-                                        const isCut = clipboard?.cut && clipboard.path === entry.path;
+                                        const isCut = clipboard?.cut && clipboard.paths.includes(entry.path);
                                         const heading = groups?.headings.get(index);
                                         const date = groups ? entry.added : entry.modified;
                                         return (
@@ -1047,7 +1204,10 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
                                                     data-drop-path={entry.directory ? entry.path : undefined}
                                                     title={entry.name}
                                                     onPointerDown={(event) => startDrag(event, entry)}
-                                                    onClick={() => clickEntry(entry)}
+                                                    onClick={(event) => clickEntry(entry, event.ctrlKey, event.shiftKey)}
+                                                    onAuxClick={(event) => {
+                                                        if (entry.directory && event.button === 1) openTab(entry.path);
+                                                    }}
                                                     onDoubleClick={() => activate(entry)}
                                                     className={cn(
                                                         "rounded-lg transition-colors select-none hover:bg-muted/70",
@@ -1081,7 +1241,7 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
                             )}
                         </ScrollArea>
                     </ContextMenuTrigger>
-                    <ContextMenuContent className="w-56">{menuEntry ? itemMenu(menuEntry) : folderMenu}</ContextMenuContent>
+                    <ContextMenuContent className="w-64">{menuEntry ? itemMenu(menuEntry) : folderMenu}</ContextMenuContent>
                 </ContextMenu>
 
                 <footer className="flex h-8 shrink-0 items-center gap-2 border-t px-3 text-xs text-muted-foreground">
@@ -1093,6 +1253,7 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
                         </>
                     )}
                     <span className="truncate">{notice ?? (listing ? `${filter ? `${visible.length} of ` : ""}${entries.length} items${listing.skipped > 0 ? ` · ${listing.skipped} with unsupported names not shown` : ""}` : "")}</span>
+                    {selectedEntries.length > 1 && <span className="ml-auto">{selectedEntries.length} selected</span>}
                     {selectedEntry && !selectedEntry.directory && (
                         <span className="ml-auto shrink-0 tabular-nums">
                             {selectedEntry.name} · {formatSize(selectedEntry.size)}
@@ -1101,10 +1262,11 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
                 </footer>
             </main>
 
+            {rectangle && <div className="pointer-events-none fixed z-40 border border-brand bg-brand/15" style={{ left: rectangle.x, top: rectangle.y, width: rectangle.width, height: rectangle.height }} />}
             {drag && (
                 <div className="pointer-events-none fixed z-50 flex max-w-72 items-center gap-2 rounded-lg bg-popover px-3 py-2 text-sm text-popover-foreground shadow-lg ring-1 ring-foreground/10" style={{ left: drag.x + 14, top: drag.y + 14 }}>
                     <FileIcon entry={drag.entry} className="size-5" />
-                    <span className="truncate">{drag.entry.name}</span>
+                    <span className="truncate">{selectedEntries.length > 1 ? `${selectedEntries.length} items` : drag.entry.name}</span>
                     <span className="ml-1 shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">{drag.copy ? "Copy" : "Move"}</span>
                 </div>
             )}
