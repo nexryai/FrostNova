@@ -125,6 +125,7 @@ export interface FileProperties {
 }
 
 export const api = {
+    videoChapters: (path: string) => invoke<{ start: number; title: string | null }[]>("video_chapters", { path }),
     storageVolumes: () => invoke<StorageVolume[]>("storage_volumes"),
     storageMount: (uuid: string, unmount: boolean) => invoke<void>("storage_mount", { uuid, unmount }),
     networkDrives: () => invoke<NetworkDriveStatus[]>("network_drives"),

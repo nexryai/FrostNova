@@ -7,9 +7,11 @@ import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "re
 
 import { IconMaximize, IconPictureInPicture, IconPlayerPause, IconPlayerPlay, IconSettings, IconVolume, IconVolumeOff } from "@tabler/icons-react";
 
+import { api, errorMessage } from "@/lib/api";
 
 interface VideoPlayerProps {
     src: string;
+    path: string;
     onError?: () => void;
 }
 
@@ -27,7 +29,7 @@ function audioTracks(video: HTMLVideoElement | null) {
     return (video as (HTMLVideoElement & { audioTracks?: TrackList }) | null)?.audioTracks;
 }
 
-const VideoPlayer = forwardRef<HTMLMediaElement, VideoPlayerProps>(({ src, onError }, ref) => {
+const VideoPlayer = forwardRef<HTMLMediaElement, VideoPlayerProps>(({ src, path, onError }, ref) => {
     const videoRef = useRef<HTMLVideoElement>(null);
     const ambientRef = useRef<HTMLCanvasElement>(null);
     const previousAmbientRef = useRef<HTMLCanvasElement>(null);
@@ -45,6 +47,23 @@ const VideoPlayer = forwardRef<HTMLMediaElement, VideoPlayerProps>(({ src, onErr
     const [buffered, setBuffered] = useState(0);
     const [isFullWidth, setIsFullWidth] = useState(false);
     const [tracks, setTracks] = useState<{ id: string; name: string; enabled: boolean }[]>([]);
+    const [chapters, setChapters] = useState<Awaited<ReturnType<typeof api.videoChapters>>>([]);
+    const [chapterError, setChapterError] = useState<string | null>(null);
+
+    useEffect(() => {
+        if (!path.toLowerCase().endsWith(".mkv")) return;
+        let active = true;
+        api.videoChapters(path)
+            .then((result) => {
+                if (active) setChapters(result);
+            })
+            .catch((error) => {
+                if (active) setChapterError(errorMessage(error));
+            });
+        return () => {
+            active = false;
+        };
+    }, [path]);
 
     useEffect(() => {
         const video = videoRef.current;
@@ -365,6 +384,31 @@ const VideoPlayer = forwardRef<HTMLMediaElement, VideoPlayerProps>(({ src, onErr
                                             </select>
                                         </label>
                                     )}
+                                    {chapters.length > 0 && (
+                                        <div className="mb-2 grid gap-1 text-xs">
+                                            <p>Chapters</p>
+                                            <div className="max-h-32 overflow-y-auto">
+                                                {chapters.map((chapter, index) => (
+                                                    <button
+                                                        type="button"
+                                                        key={`${chapter.start}-${chapter.title}`}
+                                                        className="block w-full truncate rounded px-2 py-1 text-left hover:bg-white/10"
+                                                        onClick={() => {
+                                                            const video = videoRef.current;
+                                                            if (!video) return;
+                                                            const ended = video.ended;
+                                                            video.currentTime = chapter.start;
+                                                            if (ended) void video.play().catch(() => {});
+                                                            setShowSpeedMenu(false);
+                                                        }}
+                                                    >
+                                                        {formatTime(chapter.start)} · {chapter.title || `Chapter ${index + 1}`}
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        </div>
+                                    )}
+                                    {chapterError && <p className="mb-2 text-xs">Chapters unavailable: {chapterError}</p>}
                                     <p className="px-2 text-xs text-gray-300">Playback speed</p>
                                     {speedOptions.map((speed) => (
                                         <button type="button" key={speed} onClick={() => changePlaybackRate(speed)} className={`block w-full px-4 py-2 text-left text-sm transition-colors hover:bg-white/10 ${playbackRate === speed ? "font-bold text-white" : "text-gray-200"}`}>

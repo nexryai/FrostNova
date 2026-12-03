@@ -63,20 +63,35 @@ const MEDIA_FORMATS: &str = concat!(
     "png_pipe,apng,jpeg_pipe,webp_pipe,bmp_pipe,gif,ico,tiff_pipe,jpegxl_pipe"
 );
 
-fn media(path: &Path) -> Result<Media, String> {
+fn probe<T: serde::de::DeserializeOwned>(
+    path: &Path,
+    formats: &str,
+    entries: &str,
+) -> Result<T, String> {
     if !Path::new("/usr/bin/ffprobe").is_file() {
         return Err("Install ffprobe to inspect codecs and duration.".to_owned());
     }
     let output = Command::new("/usr/bin/timeout")
-        .args(["--kill-after=1s", "5s", "/usr/bin/ffprobe", "-v", "error",
-            "-max_alloc", "33554432", "-max_streams", "128",
-            "-protocol_whitelist", "file",
-             "-format_whitelist", MEDIA_FORMATS,
-             "-show_entries", concat!(
-                 "format=duration,format_long_name:stream=index,codec_type,codec_name,codec_long_name,profile,bit_rate,",
-                 "width,height,sample_rate,channels,channel_layout,pix_fmt"
-             ),
-            "-of", "json", "-i"])
+        .args([
+            "--kill-after=1s",
+            "5s",
+            "/usr/bin/ffprobe",
+            "-v",
+            "error",
+            "-max_alloc",
+            "33554432",
+            "-max_streams",
+            "128",
+            "-protocol_whitelist",
+            "file",
+            "-format_whitelist",
+            formats,
+            "-show_entries",
+            entries,
+            "-of",
+            "json",
+            "-i",
+        ])
         .arg(path)
         .env_clear()
         .stdin(Stdio::null())
@@ -85,7 +100,65 @@ fn media(path: &Path) -> Result<Media, String> {
     if !output.status.success() {
         return Err("Media information is unavailable for this file.".to_owned());
     }
-    let probe: Probe = serde_json::from_slice(&output.stdout).map_err(|error| error.to_string())?;
+    serde_json::from_slice(&output.stdout).map_err(|error| error.to_string())
+}
+
+#[derive(Serialize)]
+pub struct Chapter {
+    start: f64,
+    title: Option<String>,
+}
+
+#[tauri::command]
+pub async fn video_chapters(path: String) -> Result<Vec<Chapter>, String> {
+    #[derive(Deserialize)]
+    struct Chapters {
+        chapters: Vec<ProbeChapter>,
+    }
+    #[derive(Deserialize)]
+    struct ProbeChapter {
+        start_time: String,
+        tags: Option<Tags>,
+    }
+    #[derive(Deserialize)]
+    struct Tags {
+        title: Option<String>,
+    }
+    blocking(move || {
+        let path = Path::new(&path);
+        if !path.is_absolute()
+            || !path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("mkv"))
+            || !path.is_file()
+        {
+            return Err("Expected a local Matroska video".to_owned());
+        }
+        let result: Chapters = probe(path, "matroska", "chapter=start_time:chapter_tags=title")?;
+        Ok(result
+            .chapters
+            .into_iter()
+            .filter_map(|chapter| {
+                let start: f64 = chapter.start_time.parse().ok()?;
+                (start.is_finite() && start >= 0.0).then(|| Chapter {
+                    start,
+                    title: chapter.tags.and_then(|tags| tags.title),
+                })
+            })
+            .collect())
+    })
+    .await
+}
+
+fn media(path: &Path) -> Result<Media, String> {
+    let probe: Probe = probe(
+        path,
+        MEDIA_FORMATS,
+        concat!(
+            "format=duration,format_long_name:stream=index,codec_type,codec_name,codec_long_name,profile,bit_rate,",
+            "width,height,sample_rate,channels,channel_layout,pix_fmt"
+        ),
+    )?;
     let duration = probe
         .format
         .as_ref()

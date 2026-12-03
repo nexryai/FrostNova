@@ -80,6 +80,10 @@ the GStreamer base, good, and any other plugins your formats require.
 | Ctrl+T / Ctrl+W | Open a tab / close the current tab (the window if it is the last tab) |
 | Esc | Close the viewer, clear the filter, or cancel a drag |
 
+The video player's settings (gear icon) select the audio track and playback
+speed. For MKV files with chapters, select a chapter to seek to its start.
+Chapter names and timestamps require `ffprobe`; track switching uses WebKitGTK.
+
 In the players, Space plays or pauses, Left and Right seek by five seconds, and
 M mutes. In the audio player, N and P play the next or previous track. In the
 photo viewer, Left and Right show the previous or next photo. In the editor,

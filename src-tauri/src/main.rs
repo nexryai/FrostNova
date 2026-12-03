@@ -145,6 +145,7 @@ fn main() -> ExitCode {
             network_drives::add_network_drive,
             network_drives::network_drive_mount,
             properties::file_properties,
+            properties::video_chapters,
             checksums::file_checksums,
         ])
         .setup(|app| {
