@@ -3,7 +3,6 @@ use serde::Serialize;
 use std::{
     fs,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
     time::UNIX_EPOCH,
 };
 
@@ -18,13 +17,11 @@ pub enum Kind {
 
 pub fn kind(path: &Path) -> Option<Kind> {
     let name = path.file_name()?;
-    if frostnova_common::archive_name::split(name).is_some() {
+    if crate::archive_name::split(name).is_some() {
         return Some(Kind::Archive);
     }
     match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
-        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "tif" | "tiff" | "ico" => {
-            Some(Kind::Photo)
-        }
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "avif" | "bmp" | "ico" => Some(Kind::Photo),
         "mp3" | "flac" | "wav" | "ogg" | "opus" | "m4a" | "aac" => Some(Kind::Audio),
         "mp4" | "mkv" | "webm" | "mov" | "avi" | "ts" | "ogv" => Some(Kind::Video),
         _ => None,
@@ -320,29 +317,19 @@ pub async fn extract_archive(path: String, directory: String) -> Result<(), Stri
     .await
 }
 
-/// Opens a file that FrostNova does not preview in the default application.
+/// Opens a file in the default application.
 #[tauri::command]
-pub fn open_external(path: String) -> Result<(), String> {
+pub fn open_external(
+    launcher: tauri::State<'_, crate::launcher::Launcher>,
+    path: String,
+) -> Result<(), String> {
     let path = PathBuf::from(path);
-    if !path.is_file() {
+    if !path.is_absolute() || !path.is_file() {
         return Err("This item is unavailable or is not a regular file".to_owned());
     }
-    let mime = mime_guess::from_path(&path).first_raw().unwrap_or_default();
-    if ["image/", "video/", "audio/"]
-        .iter()
-        .any(|prefix| mime.starts_with(prefix))
-    {
-        return Err("This media format is not supported by the sandboxed decoder".to_owned());
-    }
-    let mut child = Command::new("xdg-open")
-        .arg(path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|error| format!("Could not run xdg-open: {error}"))?;
-    std::thread::spawn(move || child.wait());
-    Ok(())
+    launcher
+        .open(&path)
+        .map_err(|error| format!("Could not open the file: {error}"))
 }
 
 #[cfg(test)]

@@ -19,8 +19,8 @@
         "script-src": "'self'",
         "style-src": "'self' 'unsafe-inline'",
         "font-src": "'self'",
-        "img-src": "'none'",
-        "media-src": "'none'",
+        "img-src": "'self' asset: http://asset.localhost",
+        "media-src": "file:",
         "connect-src": "ipc: http://ipc.localhost",
         "object-src": "'none'",
         "frame-src": "'none'",
@@ -28,14 +28,21 @@
         "form-action": "'none'",
         "base-uri": "'none'"
       },
-      "dangerousDisableAssetCspModification": ["style-src"],
+      "dangerousDisableAssetCspModification": [
+        "style-src"
+      ],
       "assetProtocol": {
-        "enable": false
+        "enable": true,
+        "scope": []
       }
     }
   },
   "bundle": {
     "active": false,
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/icon.png"]
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/icon.png"
+    ]
   }
 }

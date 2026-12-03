@@ -13,27 +13,22 @@ RUN pnpm format:check && pnpm lint && pnpm build
 FROM rust:1.97-bookworm AS toolchain
 RUN apt-get update && apt-get install -y --no-install-recommends \
         libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev \
-        librsvg2-dev musl-tools pkg-config \
+        librsvg2-dev pkg-config \
     && rm -rf /var/lib/apt/lists/* \
-    && rustup component add rustfmt clippy \
-    && rustup target add "$(rustc -vV | sed -n 's/^host: //p' | sed 's/-gnu$/-musl/')"
+    && rustup component add rustfmt clippy
 
 FROM toolchain AS build
 WORKDIR /app
 COPY Cargo.toml Cargo.lock ./
-COPY crates/ crates/
 COPY src-tauri/ src-tauri/
 COPY --from=frontend /app/dist/ dist/
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/app/target \
-    musl_target="$(rustc -vV | sed -n 's/^host: //p' | sed 's/-gnu$/-musl/')" \
-    && cargo fmt --all --check \
+    cargo fmt --all --check \
     && cargo clippy --locked --workspace --all-targets --all-features -j 4 -- -D warnings \
     && cargo test --locked --workspace -j 4 \
     && cargo build --release --locked -p frostnova --features custom-protocol -j 4 \
-    && cargo build --release --locked -p frostnova-decoder --target "$musl_target" -j 4 \
-    && install -Dm755 target/release/frostnova /out/frostnova \
-    && install -Dm755 "target/$musl_target/release/frostnova-decoder" /out/frostnova-decoder
+    && install -Dm755 target/release/frostnova /out/frostnova
 
 FROM scratch AS artifact
 COPY --from=build /out/ /

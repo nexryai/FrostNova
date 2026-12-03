@@ -328,8 +328,6 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
     } else if (entry.kind) {
       setSelected(entry.path)
       setViewer(entry)
-    } else if (/^(image|video|audio)\//.test(entry.mime)) {
-      toast.error("This media format is not supported by the sandboxed decoder")
     } else {
       api
         .openExternal(entry.path)

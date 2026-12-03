@@ -1,8 +1,8 @@
 [package]
 name = "frostnova"
-version.workspace = true
-edition.workspace = true
-license.workspace = true
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
 
 [[bin]]
 name = "frostnova"
@@ -16,13 +16,21 @@ custom-protocol = ["tauri/custom-protocol"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-frostnova-common.workspace = true
-libc.workspace = true
+bzip2 = "0.6"
 dirs = "6"
+flate2 = "1"
+landlock = "0.4"
+libc = "0.2"
+lzma-rust2 = { version = "0.16", default-features = false, features = ["std", "xz"] }
 mime_guess = "2"
 rustix = { version = "1", features = ["fs"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tauri = { version = "2", features = [] }
+tar = { version = "0.4", default-features = false }
+tauri = { version = "2", features = ["protocol-asset"] }
 tempfile = "3"
 trash = "5"
+# The same WebKitGTK bindings as wry, used to let media elements load local files.
+webkit2gtk = "3"
+zip = { version = "4", default-features = false, features = ["deflate"] }
+zstd = "0.13"

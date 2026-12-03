@@ -1,16 +1,8 @@
 [workspace]
 resolver = "3"
-members = ["crates/common", "crates/decoder", "src-tauri"]
-
-[workspace.package]
-version = "0.1.0"
-edition = "2024"
-license = "MIT"
-
-[workspace.dependencies]
-frostnova-common = { path = "crates/common" }
-libc = "0.2"
+members = ["src-tauri"]
 
 [profile.release]
 codegen-units = 4
 lto = "thin"
+strip = true

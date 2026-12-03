@@ -7,8 +7,7 @@ use std::{
 };
 
 pub fn extract(input: File, directory: &Path, name: &OsStr) -> Result<(), Box<dyn Error>> {
-    let (stem, format) =
-        frostnova_common::archive_name::split(name).ok_or("Unsupported archive format")?;
+    let (stem, format) = crate::archive_name::split(name).ok_or("Unsupported archive format")?;
     if format == "zip" {
         return unzip(input, directory);
     }

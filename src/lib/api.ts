@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core"
+import { convertFileSrc, invoke } from "@tauri-apps/api/core"
 
 export type Kind = "photo" | "audio" | "video" | "archive"
 
@@ -41,15 +41,6 @@ export interface Settings {
   view: View
 }
 
-export interface MediaInfo {
-  id: number
-  duration: number | null
-  video: { width: number; height: number; fps: number } | null
-  audio: boolean
-  sampleRate: number
-  channels: number
-}
-
 export const api = {
   launch: () => invoke<Launch>("launch"),
   places: () => invoke<Place[]>("places"),
@@ -74,16 +65,26 @@ export const api = {
   extractArchive: (path: string, directory: string) =>
     invoke<void>("extract_archive", { path, directory }),
   openExternal: (path: string) => invoke<void>("open_external", { path }),
-  readPhoto: (path: string) => invoke<ArrayBuffer>("read_photo", { path }),
-  mediaOpen: (path: string) => invoke<MediaInfo>("media_open", { path }),
-  mediaStart: (id: number, start: number, rate: number) =>
-    invoke<number>("media_start", { id, start, rate }),
-  mediaRead: (id: number, generation: number, stream: "video" | "audio") =>
-    invoke<ArrayBuffer>("media_read", { id, generation, stream }),
-  mediaClose: (id: number) => invoke<void>("media_close", { id }),
   loadSettings: () => invoke<Settings>("load_settings"),
   saveSettings: (settings: Settings) =>
     invoke<Settings>("save_settings", { settings }),
+}
+
+/**
+ * Allows the webview to load a photo and returns its URL. The asset protocol
+ * serves only photos that were allowed this way.
+ */
+export async function photoUrl(path: string): Promise<string> {
+  await invoke<void>("allow_photo", { path })
+  return convertFileSrc(path)
+}
+
+/**
+ * Returns the URL that media elements use to play a local file. WebKitGTK
+ * plays media only from http, blob and file URLs.
+ */
+export function mediaUrl(path: string): string {
+  return `file://${path.split("/").map(encodeURIComponent).join("/")}`
 }
 
 export function errorMessage(error: unknown): string {

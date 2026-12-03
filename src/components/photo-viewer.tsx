@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useRef, useState } from "react"
+import { type ReactNode, useEffect, useState } from "react"
 
 import {
   IconArrowLeft,
@@ -22,7 +22,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
-import { api, errorMessage, type Entry } from "@/lib/api"
+import { errorMessage, photoUrl, type Entry } from "@/lib/api"
 
 interface PhotoViewerProps {
   entry: Entry
@@ -34,8 +34,8 @@ interface PhotoViewerProps {
 }
 
 type Photo =
-  | { state: "loading" }
-  | { state: "ready"; width: number; height: number }
+  | { state: "loading"; url?: string }
+  | { state: "ready"; url: string; width: number; height: number }
   | { state: "failed"; error: string }
 
 function HeaderButton({
@@ -77,7 +77,6 @@ export default function PhotoViewer({
   onStep,
   onTrash,
 }: PhotoViewerProps) {
-  const canvasRef = useRef<HTMLCanvasElement>(null)
   const [photo, setPhoto] = useState<Photo>({ state: "loading" })
   const [loaded, setLoaded] = useState(entry.path)
 
@@ -88,28 +87,9 @@ export default function PhotoViewer({
 
   useEffect(() => {
     let cancelled = false
-    api
-      .readPhoto(entry.path)
-      .then((data) => {
-        if (cancelled) return
-        const header = new DataView(data, 0, 8)
-        const width = header.getUint32(0, true)
-        const height = header.getUint32(4, true)
-        const canvas = canvasRef.current
-        const context = canvas?.getContext("2d")
-        if (!canvas || !context) return
-        canvas.width = width
-        canvas.height = height
-        context.putImageData(
-          new ImageData(
-            new Uint8ClampedArray(data, 8, width * height * 4),
-            width,
-            height
-          ),
-          0,
-          0
-        )
-        setPhoto({ state: "ready", width, height })
+    photoUrl(entry.path)
+      .then((url) => {
+        if (!cancelled) setPhoto({ state: "loading", url })
       })
       .catch((error) => {
         if (!cancelled)
@@ -119,6 +99,8 @@ export default function PhotoViewer({
       cancelled = true
     }
   }, [entry.path])
+
+  const url = photo.state === "failed" ? undefined : photo.url
 
   useEffect(() => {
     const handleKey = (event: KeyboardEvent) => {
@@ -172,14 +154,34 @@ export default function PhotoViewer({
         </HeaderButton>
       </header>
       <div className="relative flex min-h-0 flex-1 items-center justify-center p-4">
-        <canvas
-          ref={canvasRef}
-          className={
-            photo.state === "ready"
-              ? "max-h-full max-w-full rounded-lg object-contain shadow-lg"
-              : "hidden"
-          }
-        />
+        {url && (
+          <img
+            key={url}
+            src={url}
+            alt={entry.name}
+            draggable={false}
+            onLoad={(event) => {
+              const image = event.currentTarget
+              setPhoto({
+                state: "ready",
+                url: image.src,
+                width: image.naturalWidth,
+                height: image.naturalHeight,
+              })
+            }}
+            onError={() =>
+              setPhoto({
+                state: "failed",
+                error: "This image format is not supported",
+              })
+            }
+            className={
+              photo.state === "ready"
+                ? "max-h-full max-w-full rounded-lg object-contain shadow-lg"
+                : "hidden"
+            }
+          />
+        )}
         {photo.state === "loading" && (
           <IconLoader2 className="size-6 animate-spin text-muted-foreground" />
         )}

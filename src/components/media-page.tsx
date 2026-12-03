@@ -1,20 +1,17 @@
 // The page layout follows twilight-cloud's player page
 // (https://github.com/nexryai/twilight-cloud).
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 
 import {
   IconAlertTriangle,
   IconCalendarEvent,
   IconFileInfo,
-  IconLoader2,
   IconTrashX,
   IconX,
 } from "@tabler/icons-react"
 
 import VideoPlayer from "@/components/video-player"
-import type { Entry } from "@/lib/api"
-import { errorMessage } from "@/lib/api"
-import { MediaEngine } from "@/lib/media-engine"
+import { mediaUrl, type Entry } from "@/lib/api"
 
 interface MediaPageProps {
   entry: Entry
@@ -23,52 +20,31 @@ interface MediaPageProps {
 }
 
 export default function MediaPage({ entry, onClose, onTrash }: MediaPageProps) {
-  const [engine, setEngine] = useState<MediaEngine | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<{ path: string; message: string } | null>(
+    null
+  )
+  const videoRef = useRef<HTMLVideoElement | null>(null)
+  const url = mediaUrl(entry.path)
+  const failure = error?.path === entry.path ? error.message : null
 
   useEffect(() => {
-    let opened: MediaEngine | null = null
-    let cancelled = false
-    const handleError = () => setError(opened?.error ?? "Playback failed")
-    MediaEngine.open(entry.path)
-      .then((engine) => {
-        if (cancelled) {
-          engine.close()
-          return
-        }
-        opened = engine
-        engine.addEventListener("error", handleError)
-        setEngine(engine)
-        void engine.play()
-      })
-      .catch((error) => {
-        if (!cancelled) setError(errorMessage(error))
-      })
-    return () => {
-      cancelled = true
-      opened?.removeEventListener("error", handleError)
-      opened?.close()
-    }
-  }, [entry.path])
-
-  useEffect(() => {
-    if (!engine) return
     const handleKey = (event: KeyboardEvent) => {
-      if (event.ctrlKey || event.altKey || event.metaKey) return
+      const video = videoRef.current
+      if (!video || event.ctrlKey || event.altKey || event.metaKey) return
       if (event.key === " " || event.key === "k") {
         event.preventDefault()
-        if (engine.paused) void engine.play()
-        else engine.pause()
+        if (video.paused) void video.play()
+        else video.pause()
       } else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
         event.preventDefault()
-        engine.seek(engine.currentTime + (event.key === "ArrowLeft" ? -5 : 5))
+        video.currentTime += event.key === "ArrowLeft" ? -5 : 5
       } else if (event.key === "m") {
-        engine.setMuted(!engine.muted)
+        video.muted = !video.muted
       }
     }
     window.addEventListener("keydown", handleKey)
     return () => window.removeEventListener("keydown", handleKey)
-  }, [engine])
+  }, [])
 
   return (
     <div className="fixed inset-0 flex items-center justify-center overflow-hidden bg-black">
@@ -117,18 +93,27 @@ export default function MediaPage({ entry, onClose, onTrash }: MediaPageProps) {
         </div>
 
         <div className="relative min-h-0 flex-1">
-          {error ? (
+          {failure ? (
             <div className="flex h-full w-full flex-col items-center justify-center gap-3 text-gray-300">
               <IconAlertTriangle size={32} />
-              <p className="max-w-md text-center text-sm">{error}</p>
-            </div>
-          ) : engine ? (
-            <div className="h-full overflow-hidden">
-              <VideoPlayer engine={engine} />
+              <p className="max-w-md text-center text-sm">{failure}</p>
             </div>
           ) : (
-            <div className="flex h-full w-full animate-pulse items-center justify-center bg-black text-gray-400">
-              <IconLoader2 className="animate-spin" size={28} />
+            <div className="h-full overflow-hidden">
+              <VideoPlayer
+                ref={videoRef}
+                src={url}
+                audioOnly={entry.kind === "audio"}
+                onError={() => {
+                  const detail = videoRef.current?.error?.message
+                  setError({
+                    path: entry.path,
+                    message:
+                      "This file cannot be played. Install the GStreamer plugins for its format." +
+                      (detail ? ` (${detail})` : ""),
+                  })
+                }}
+              />
             </div>
           )}
         </div>
