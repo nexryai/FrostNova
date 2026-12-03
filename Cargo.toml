@@ -4,8 +4,23 @@ version = "0.1.0"
 edition = "2024"
 license = "MIT"
 
+[features]
+default = ["gui"]
+gui = ["dep:gtk"]
+decoder = ["dep:image", "dep:landlock"]
+
+[[bin]]
+name = "sway-finder"
+path = "src/main.rs"
+required-features = ["gui"]
+
+[[bin]]
+name = "sway-finder-decoder"
+path = "src/decoder_main.rs"
+required-features = ["decoder"]
+
 [dependencies]
-gtk = { package = "gtk4", version = "0.10", features = ["v4_8"] }
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "tiff", "ico"] }
-landlock = "0.4"
+gtk = { package = "gtk4", version = "0.10", optional = true, features = ["v4_8"] }
+image = { version = "0.25", optional = true, default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "tiff", "ico"] }
+landlock = { version = "0.4", optional = true }
 libc = "0.2"

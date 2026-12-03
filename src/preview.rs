@@ -1,4 +1,4 @@
-use crate::decode;
+use crate::{decode, protocol};
 use gtk::{gdk, glib, prelude::*};
 use std::{
     cell::RefCell,
@@ -310,12 +310,12 @@ fn read_frame(input: &mut impl Read, image: bool) -> io::Result<Frame> {
             u32::from_le_bytes(sizes[4..].try_into().unwrap()),
         )
     } else {
-        (decode::WIDTH, decode::HEIGHT)
+        (protocol::WIDTH, protocol::HEIGHT)
     };
     if width == 0
         || height == 0
-        || width > decode::MAX_IMAGE_SIDE
-        || height > decode::MAX_IMAGE_SIDE
+        || width > protocol::MAX_IMAGE_SIDE
+        || height > protocol::MAX_IMAGE_SIDE
     {
         return Err(io::Error::other("Invalid decoded image size"));
     }

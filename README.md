@@ -7,7 +7,7 @@ photos in the same folder. Open a video or audio file to access playback control
 
 ## Build and launch
 
-Build both executables in Docker and keep them together. No Rust toolchain, C
+Build the executables in Docker and keep them together. No Rust toolchain, C
 compiler, or development packages are needed on the host.
 
 ```sh
@@ -17,12 +17,12 @@ docker buildx build -f Dockerfile.ffmpeg --output type=local,dest=dist .
 ```
 
 The app accepts a file or folder path as its first argument. To launch it from
-a desktop menu, place both executables in a directory in your `PATH` and copy
+a desktop menu, place all three executables in a directory in your `PATH` and copy
 `assets/org.ekuos.SwayFinder.desktop` into
 `${XDG_DATA_HOME:-$HOME/.local/share}/applications/`.
 
 The host needs GTK 4.8 or later, Adwaita icons, and `paplay` for a PulseAudio or
-PipeWire Pulse server. Rust crates and the separately built FFmpeg decoder link
+PipeWire Pulse server. Rust crates and both decoder executables link
 statically. The GTK executable uses shared GTK, GLib, and Linux desktop
 libraries. The FFmpeg image builds from the signed upstream source under the
 LGPL.
