@@ -1,22 +1,27 @@
-//! Network restrictions for the FrostNova process.
+//! Restrictions for the FrostNova process and its extraction child.
 //!
 //! FrostNova never needs the network. Before the window starts, Landlock
 //! denies TCP and seccomp denies Internet and packet sockets, which also
 //! covers UDP. Both apply to every process FrostNova starts afterwards,
 //! including the WebKitGTK web and network processes. The development build
 //! may still reach the Vite server.
+//!
+//! Archives are extracted by a child process that can write only inside its
+//! staging folder, cannot create sockets, and has a memory limit.
 
 use landlock::{
-    ABI, Access, AccessNet, CompatLevel, Compatible, NetPort, Ruleset, RulesetAttr,
-    RulesetCreatedAttr, RulesetStatus,
+    ABI, Access, AccessFs, AccessNet, CompatLevel, Compatible, NetPort, PathBeneath, PathFd,
+    Ruleset, RulesetAttr, RulesetCreatedAttr, RulesetStatus,
 };
-use std::{error::Error, io};
+use std::{error::Error, io, path::Path};
 
 #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
 compile_error!("The seccomp filters support only x86_64 and aarch64");
 
 /// The Vite development server port from `tauri.conf.json`.
 const DEV_SERVER_PORT: u16 = 1420;
+/// The address space limit of the extraction child.
+pub const EXTRACTION_MEMORY: u64 = 1024 * 1024 * 1024;
 /// Landlock ABI 4 is the first version that controls TCP.
 const ABI_VERSION: ABI = ABI::V4;
 
@@ -34,6 +39,42 @@ pub fn deny_network() -> Result<(), Box<dyn Error>> {
     }
     // Landlock covers TCP only. Unix sockets stay available for Wayland and D-Bus.
     install_filter(&[libc::SYS_io_uring_setup], INTERNET_FAMILIES)?;
+    Ok(())
+}
+
+/// Confines the extraction child to writing inside `output`.
+pub fn restrict_extraction(output: &Path) -> Result<(), Box<dyn Error>> {
+    let ruleset = Ruleset::default()
+        .set_compatibility(CompatLevel::HardRequirement)
+        .handle_access(AccessFs::from_all(ABI_VERSION))?
+        .handle_access(AccessNet::from_all(ABI_VERSION))?
+        .create()?
+        .add_rule(PathBeneath::new(
+            PathFd::new(output)?,
+            AccessFs::WriteFile | AccessFs::ReadDir | AccessFs::MakeDir | AccessFs::MakeReg,
+        ))?;
+    if ruleset.restrict_self()?.ruleset != RulesetStatus::FullyEnforced {
+        return Err("Landlock is unavailable or only partially enforced".into());
+    }
+    install_filter(
+        &[
+            libc::SYS_socket,
+            libc::SYS_socketpair,
+            libc::SYS_io_uring_setup,
+            libc::SYS_ptrace,
+            libc::SYS_process_vm_readv,
+            libc::SYS_process_vm_writev,
+            libc::SYS_pidfd_getfd,
+        ],
+        &[],
+    )?;
+    let limit = libc::rlimit {
+        rlim_cur: EXTRACTION_MEMORY,
+        rlim_max: EXTRACTION_MEMORY,
+    };
+    if unsafe { libc::setrlimit(libc::RLIMIT_AS, &limit) } != 0 {
+        return Err(io::Error::last_os_error().into());
+    }
     Ok(())
 }
 
@@ -109,7 +150,8 @@ fn install_filter(syscalls: &[libc::c_long], families: &[libc::c_int]) -> io::Re
 #[cfg(test)]
 mod tests {
     use std::{
-        io::ErrorKind,
+        fs,
+        io::{ErrorKind, Write},
         net::{TcpListener, TcpStream, UdpSocket},
         os::unix::net::UnixStream,
     };
@@ -163,6 +205,45 @@ mod tests {
                 ("UDP over IPv4", denied(UdpSocket::bind("127.0.0.1:0"))),
                 ("UDP over IPv6", denied(UdpSocket::bind("[::1]:0"))),
                 ("Unix sockets", UnixStream::pair().is_ok()),
+            ])
+        });
+    }
+
+    #[test]
+    fn confines_extraction() {
+        let root = tempfile::tempdir().unwrap();
+        let output = root.path().join("output");
+        fs::create_dir(&output).unwrap();
+        fs::write(root.path().join("secret"), b"secret").unwrap();
+        in_child(|| {
+            super::restrict_extraction(&output).ok()?;
+            let too_large = super::EXTRACTION_MEMORY as usize;
+            all([
+                (
+                    "create a folder",
+                    fs::create_dir(output.join("nested")).is_ok(),
+                ),
+                (
+                    // Extraction creates new write-only files, like this.
+                    "create a file",
+                    fs::OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .open(output.join("nested/file"))
+                        .and_then(|mut file| file.write_all(b"ok"))
+                        .is_ok(),
+                ),
+                ("read outside", denied(fs::read(root.path().join("secret")))),
+                (
+                    "write outside",
+                    denied(fs::write(root.path().join("outside"), b"x")),
+                ),
+                ("UDP", denied(UdpSocket::bind("127.0.0.1:0"))),
+                ("Unix sockets", UnixStream::pair().is_err()),
+                (
+                    "memory limit",
+                    Vec::<u8>::new().try_reserve_exact(too_large).is_err(),
+                ),
             ])
         });
     }

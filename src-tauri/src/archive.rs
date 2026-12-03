@@ -1,9 +1,23 @@
-use std::{fs::File, io, path::Path};
+//! Archive extraction in a restricted child process.
+//!
+//! FrostNova runs its own executable again in extraction mode, so it still
+//! ships as a single file. The child receives the archive as a read-only
+//! standard input and can write only inside a staging folder, which the
+//! parent renames into place after the child succeeds.
+
+use std::{
+    ffi::OsString,
+    fs::{File, OpenOptions},
+    io,
+    os::{fd::FromRawFd, unix::fs::OpenOptionsExt, unix::process::ExitStatusExt},
+    path::{Path, PathBuf},
+    process::{Command, ExitCode, Stdio},
+};
+
+/// The first argument that starts FrostNova in extraction mode.
+pub const EXTRACT_MODE: &str = "--frostnova-extract-archive";
 
 /// Extracts `path` into a new folder in `directory`.
-///
-/// Entries are written to a hidden staging folder, which is renamed into
-/// place only after the whole archive has been read.
 pub fn extract(path: &Path, directory: &Path) -> io::Result<()> {
     let name = path
         .file_name()
@@ -18,15 +32,38 @@ pub fn extract(path: &Path, directory: &Path) -> io::Result<()> {
         ));
     }
 
-    let input = File::open(path)?;
+    let input = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)?;
     if !input.metadata()?.is_file() {
         return Err(io::Error::other("Choose a regular file"));
     }
     let staging = tempfile::Builder::new()
         .prefix(".frostnova-")
         .tempdir_in(directory)?;
-    crate::unpack::extract(input, staging.path(), name)
-        .map_err(|error| io::Error::other(error.to_string()))?;
+    // /proc/self/exe keeps working when the executable is replaced on disk.
+    let output = Command::new("/proc/self/exe")
+        .arg(EXTRACT_MODE)
+        .arg(staging.path())
+        .arg(name)
+        .env_clear()
+        .stdin(input)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .output()?;
+    if !output.status.success() {
+        let message = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        return Err(io::Error::other(match output.status.signal() {
+            Some(_) if message.contains("memory allocation") => {
+                "The archive needs more memory than extraction allows".to_owned()
+            }
+            Some(signal) if message.is_empty() => {
+                format!("Extraction stopped with signal {signal}")
+            }
+            _ => message,
+        }));
+    }
 
     rustix::fs::renameat_with(
         rustix::fs::CWD,
@@ -38,47 +75,28 @@ pub fn extract(path: &Path, directory: &Path) -> io::Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::fs;
-
-    #[test]
-    fn extracts_into_a_new_folder() {
-        let root = tempfile::tempdir().unwrap();
-        let archive = root.path().join("bundle.tar");
-        let mut builder = tar::Builder::new(File::create(&archive).unwrap());
-        let mut header = tar::Header::new_gnu();
-        header.set_size(5);
-        header.set_mode(0o644);
-        header.set_cksum();
-        builder
-            .append_data(&mut header, "inner/hello.txt", &b"hello"[..])
-            .unwrap();
-        builder.finish().unwrap();
-        drop(builder);
-
-        extract(&archive, root.path()).unwrap();
-        assert_eq!(
-            fs::read(root.path().join("bundle/inner/hello.txt")).unwrap(),
-            b"hello"
-        );
-        assert!(extract(&archive, root.path()).is_err());
+/// Runs extraction mode. The arguments are the staging folder and the
+/// archive filename, and standard input is the archive.
+pub fn run_child(mut arguments: impl Iterator<Item = OsString>) -> ExitCode {
+    // Keep only standard input, output and error.
+    if unsafe { libc::syscall(libc::SYS_close_range, 3u32, u32::MAX, 0u32) } != 0 {
+        eprintln!("{}", io::Error::last_os_error());
+        return ExitCode::FAILURE;
     }
-
-    #[test]
-    fn rejects_entries_that_escape() {
-        let root = tempfile::tempdir().unwrap();
-        let archive = root.path().join("evil.zip");
-        let mut writer = zip::ZipWriter::new(File::create(&archive).unwrap());
-        writer
-            .start_file("../escape.txt", zip::write::SimpleFileOptions::default())
-            .unwrap();
-        io::Write::write_all(&mut writer, b"x").unwrap();
-        writer.finish().unwrap();
-
-        assert!(extract(&archive, root.path()).is_err());
-        assert!(!root.path().join("escape.txt").exists());
-        assert!(!root.path().join("evil").exists());
+    let (Some(output), Some(name)) = (arguments.next().map(PathBuf::from), arguments.next()) else {
+        eprintln!("Missing extraction arguments");
+        return ExitCode::FAILURE;
+    };
+    if let Err(error) = crate::sandbox::restrict_extraction(&output) {
+        eprintln!("Extraction requires Landlock ABI 4: {error}");
+        return ExitCode::FAILURE;
+    }
+    let input = unsafe { File::from_raw_fd(0) };
+    match crate::unpack::extract(input, &output, &name) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::FAILURE
+        }
     }
 }

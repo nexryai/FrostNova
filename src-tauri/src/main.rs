@@ -74,6 +74,14 @@ fn allow_local_media(webview: tauri::webview::PlatformWebview) {
 }
 
 fn main() -> ExitCode {
+    let mut arguments = std::env::args_os().skip(1);
+    if arguments
+        .next()
+        .is_some_and(|mode| mode == archive::EXTRACT_MODE)
+    {
+        return archive::run_child(arguments);
+    }
+
     // Fork the helper while the process still has a single thread.
     let launcher = match launcher::Launcher::spawn() {
         Ok(launcher) => launcher,
@@ -83,7 +91,7 @@ fn main() -> ExitCode {
         }
     };
     if let Err(error) = sandbox::deny_network() {
-        eprintln!("FrostNova requires Landlock ABI 4 to block network access: {error}");
+        eprintln!("FrostNova could not block network access: {error}");
         return ExitCode::FAILURE;
     }
 

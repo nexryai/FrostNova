@@ -2,8 +2,8 @@
 
 A file manager with a photo viewer and a local media player for Sway,
 Hyprland, and MangoWM. The interface is a Tauri window built with React and
-shadcn/ui, and FrostNova ships as a single executable. Landlock blocks its
-network access.
+shadcn/ui, and FrostNova ships as a single executable. Landlock and seccomp
+block its network access.
 
 The file browser has place shortcuts, a location field, history, a folder
 filter, and grid and list views. Open a photo to browse other photos in the
@@ -85,11 +85,13 @@ The window has no title bar. Drag the header to move it in floating mode.
 ## Network restrictions
 
 FrostNova does not use the network. Before it starts the window, it applies a
-Landlock ruleset that denies binding and connecting TCP sockets. The
-restriction also covers the WebKitGTK processes it starts. FrostNova refuses
-to start when the kernel cannot enforce Landlock ABI 4. Landlock does not
-cover UDP or Unix sockets, so D-Bus and the Wayland connection keep working.
-Development builds may connect only to the Vite server on port 1420.
+Landlock ruleset that denies binding and connecting TCP sockets, and a seccomp
+filter that refuses to create IPv4, IPv6 and packet sockets, which also covers
+UDP, and blocks io_uring. Both restrictions also cover the WebKitGTK processes
+it starts. Unix sockets stay available, so D-Bus and the Wayland connection
+keep working. FrostNova refuses to start when the kernel cannot enforce
+Landlock ABI 4. Development builds may connect only to the Vite server on
+port 1420.
 
 Files that FrostNova does not preview open in their default application.
 Because new processes inherit Landlock restrictions, a helper forked before
@@ -101,9 +103,15 @@ open in the viewer. They support the formats WebKitGTK renders, such as PNG,
 JPEG, GIF, WebP, AVIF, BMP and ICO. The GStreamer pipeline of WebKitGTK cannot
 read from the asset protocol, so FrostNova lets the interface load `file://`
 URLs and the content security policy allows them only in media elements.
-Playback supports the formats your GStreamer plugins decode. Archives are
-extracted in the FrostNova process. Entries that leave the destination folder,
-links and special files abort the extraction.
+Playback supports the formats your GStreamer plugins decode.
+
+Archives are extracted by a child process that runs the same executable in a
+hidden extraction mode. It receives the archive as a read-only standard input
+and closes every other descriptor. Before it reads the archive, Landlock lets
+it write only inside a staging folder and read nothing else, seccomp blocks
+all sockets, and its address space is limited to 1 GiB. Entries that leave the
+staging folder, links and special files abort the extraction. FrostNova moves
+the staging folder into place only after the child succeeds.
 
 ## Development
 
