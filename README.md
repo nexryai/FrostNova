@@ -112,9 +112,7 @@ its eject button unmounts it. Install the kernel mount helpers for your
 protocol (`nfs-utils` or `cifs-utils` on Fedora).
 
 Mounts use `/var/frostnova/network/<uid>/<share-id>`. Only the Polkit-authorized
-helper mounts them. The optional **Add to /etc/fstab** switch also requires
-authorization and writes a `noauto,_netdev` entry; registration does not mount
-the share or connect to it. SMB shares requiring credentials are not supported.
+helper mounts them. SMB shares requiring credentials are not supported.
 
 Right-click an item and choose **Properties** to see its MIME type, size,
 modification time, permissions, and ownership. The `file` utility improves MIME

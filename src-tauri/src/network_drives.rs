@@ -4,15 +4,13 @@ use sha2::{Digest, Sha256};
 use std::{
     fmt::Write as _,
     fs::{self, File},
-    io::{self, Write},
-    os::unix::fs::MetadataExt,
+    io,
     path::{Path, PathBuf},
     process::{Command, ExitCode, Stdio},
 };
 
 pub const MODE: &str = "--frostnova-network-drive";
 const ROOT: &str = "/var/frostnova/network";
-const FSTAB: &str = "/etc/fstab";
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -121,12 +119,7 @@ pub async fn network_drives() -> Result<Vec<Status>, String> {
 }
 
 #[tauri::command]
-pub async fn add_network_drive(
-    launcher: tauri::State<'_, Launcher>,
-    drive: Drive,
-    fstab: bool,
-) -> Result<Status, String> {
-    let launcher = launcher.inner().clone();
+pub async fn add_network_drive(drive: Drive) -> Result<Status, String> {
     blocking(move || {
         let drive = Drive {
             name: drive.name.trim().to_owned(),
@@ -157,9 +150,6 @@ pub async fn add_network_drive(
         let mut file =
             tempfile::NamedTempFile::new_in(directory).map_err(|error| error.to_string())?;
         serde_json::to_writer_pretty(&mut file, &drives).map_err(|error| error.to_string())?;
-        if fstab {
-            launcher.network("fstab", &drive.protocol, &drive.source)?;
-        }
         file.persist(path).map_err(|error| error.to_string())?;
         status(drive)
     })
@@ -203,73 +193,13 @@ fn options(protocol: &str, uid: u32, gid: u32) -> String {
     }
 }
 
-fn register_fstab(
-    source: &str,
-    target: &Path,
-    protocol: &str,
-    options: &str,
-) -> Result<(), String> {
-    let path = Path::new(FSTAB);
-    let metadata = fs::symlink_metadata(path).map_err(|error| error.to_string())?;
-    if !metadata.is_file() || metadata.uid() != 0 || metadata.mode() & 0o022 != 0 {
-        return Err("Unsafe /etc/fstab".to_owned());
-    }
-    let contents = fs::read_to_string(path).map_err(|error| error.to_string())?;
-    let line = format!(
-        "{source}\t{}\t{protocol}\t{options},noauto,_netdev\t0\t0",
-        target.display()
-    );
-    if fstab_contains(&contents, target, &line)? {
-        return Ok(());
-    }
-    let mut file = tempfile::NamedTempFile::new_in("/etc").map_err(|error| error.to_string())?;
-    rustix::fs::fchown(
-        file.as_file(),
-        None,
-        Some(rustix::fs::Gid::from_raw(metadata.gid())),
-    )
-    .map_err(|error| error.to_string())?;
-    file.as_file()
-        .set_permissions(metadata.permissions())
-        .map_err(|error| error.to_string())?;
-    writeln!(file, "{}\n{line}", contents.trim_end_matches('\n'))
-        .map_err(|error| error.to_string())?;
-    file.as_file()
-        .sync_all()
-        .map_err(|error| error.to_string())?;
-    if fs::read_to_string(path).map_err(|error| error.to_string())? != contents {
-        return Err("/etc/fstab changed while it was being updated. Try again.".to_owned());
-    }
-    file.persist(path).map_err(|error| error.to_string())?;
-    Ok(())
-}
-
-fn fstab_contains(contents: &str, target: &Path, expected: &str) -> Result<bool, String> {
-    for entry in contents
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.starts_with('#'))
-    {
-        if entry.split_ascii_whitespace().nth(1) == target.to_str() {
-            if entry
-                .split_ascii_whitespace()
-                .eq(expected.split_ascii_whitespace())
-            {
-                return Ok(true);
-            }
-            return Err("This mountpoint already has a different /etc/fstab entry".to_owned());
-        }
-    }
-    Ok(false)
-}
-
 fn operate(args: &[String]) -> Result<(), String> {
     let [action, protocol, source] = args else {
         return Err("Invalid network drive request".to_owned());
     };
     if unsafe { libc::geteuid() } != 0
         || !source_valid(protocol, source)
-        || !matches!(action.as_str(), "mount" | "unmount" | "fstab")
+        || !matches!(action.as_str(), "mount" | "unmount")
     {
         return Err(
             "Invalid network drive request or missing administrator authorization".to_owned(),
@@ -300,14 +230,6 @@ fn operate(args: &[String]) -> Result<(), String> {
         .map_err(|error| error.to_string())?;
     let types = mount_types(&target)?;
     let options = options(protocol, uid, gid);
-    if action == "fstab" {
-        if types.is_empty() {
-            root_directory(&target)?;
-        } else if !expected_mount(&types, protocol) {
-            return Err("The mountpoint is already occupied".to_owned());
-        }
-        return register_fstab(source, &target, protocol, &options);
-    }
     let mut command = Command::new("/usr/bin/timeout");
     command.args(["--kill-after=5s", "30s"]);
     if action == "unmount" {
@@ -379,18 +301,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn fstab_registration_ignores_comments_and_refuses_conflicts() {
-        let target = Path::new("/var/frostnova/network/1000/test");
-        let entry = "nas:/share /var/frostnova/network/1000/test nfs noauto,_netdev 0 0";
-        assert!(!fstab_contains(&format!("# {entry}\n"), target, entry).unwrap());
-        assert!(fstab_contains(&entry.replace(' ', "\t"), target, entry).unwrap());
-        assert!(
-            fstab_contains(&entry.replace("nas:/share", "other:/share"), target, entry).is_err()
-        );
-    }
-
-    #[test]
-    fn accepts_share_addresses_without_options_or_fstab_separators() {
+    fn accepts_share_addresses_without_options_or_whitespace() {
         assert!(source_valid("nfs", "nas.example:/exports/docs"));
         assert!(source_valid("nfs", "[2001:db8::1]:/"));
         assert!(source_valid("cifs", "//nas.example/public$"));

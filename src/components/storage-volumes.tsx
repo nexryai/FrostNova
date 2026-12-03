@@ -7,7 +7,6 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Switch } from "@/components/ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { api, errorMessage, type NetworkDrive, type NetworkDriveStatus, type StorageVolume } from "@/lib/api";
 
@@ -22,7 +21,6 @@ export function StorageVolumes({ root, onVisit, onUnmount }: { root: ReactNode; 
     const [name, setName] = useState("");
     const [source, setSource] = useState("");
     const [protocol, setProtocol] = useState<NetworkDrive["protocol"]>("nfs");
-    const [fstab, setFstab] = useState(false);
     const refresh = useCallback(async () => {
         await Promise.all([
             api
@@ -73,11 +71,10 @@ export function StorageVolumes({ root, onVisit, onUnmount }: { root: ReactNode; 
         setBusy(true);
         setFormError(null);
         try {
-            await api.addNetworkDrive({ name, protocol, source }, fstab);
+            await api.addNetworkDrive({ name, protocol, source });
             setAdding(false);
             setName("");
             setSource("");
-            setFstab(false);
             await refresh();
         } catch (error) {
             setFormError(errorMessage(error));
@@ -177,13 +174,6 @@ export function StorageVolumes({ root, onVisit, onUnmount }: { root: ReactNode; 
                         <div className="grid gap-2">
                             <Label htmlFor="drive-source">Share address</Label>
                             <Input id="drive-source" required maxLength={512} spellCheck={false} placeholder={protocol === "nfs" ? "nas.example:/exports/files" : "//nas.example/public"} value={source} disabled={busy} onChange={(event) => setSource(event.target.value)} />
-                        </div>
-                        <div className="flex items-start justify-between gap-4">
-                            <div className="grid gap-1">
-                                <Label htmlFor="drive-fstab">Add to /etc/fstab</Label>
-                                <p className="text-xs text-muted-foreground">Requires administrator authorization. Does not mount at boot.</p>
-                            </div>
-                            <Switch id="drive-fstab" checked={fstab} disabled={busy} onCheckedChange={setFstab} />
                         </div>
                         {formError && (
                             <p role="alert" className="text-destructive">
