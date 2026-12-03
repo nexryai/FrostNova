@@ -7,7 +7,7 @@ import { api, errorMessage, type Settings } from "@/lib/api";
 
 const DEFAULTS: Settings = {
     theme: "system",
-    accent: "sky",
+    accent: "teal",
     showHidden: false,
     view: "grid",
 };
@@ -51,7 +51,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
         const root = document.documentElement;
         root.classList.remove("light", "dark");
         root.classList.add(resolvedTheme);
-        const accent = ACCENTS[settings.accent] ?? ACCENTS.sky;
+        const accent = ACCENTS[settings.accent] ?? ACCENTS[DEFAULTS.accent];
         root.style.setProperty("--brand", accent[resolvedTheme]);
     }, [resolvedTheme, settings.accent]);
 

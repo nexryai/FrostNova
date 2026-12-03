@@ -50,7 +50,7 @@
 }
 
 :root {
-    --brand: oklch(0.685 0.169 237.323);
+    --brand: oklch(0.704 0.14 182.503);
     --syntax-keyword: oklch(0.5 0.2 300);
     --syntax-string: oklch(0.52 0.14 150);
     --syntax-number: oklch(0.55 0.16 50);

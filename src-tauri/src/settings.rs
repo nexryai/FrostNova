@@ -23,7 +23,6 @@ pub enum View {
 #[derive(Clone, Copy, Serialize, Deserialize, Default, PartialEq, Debug)]
 #[serde(rename_all = "lowercase")]
 pub enum Accent {
-    #[default]
     Sky,
     Blue,
     Violet,
@@ -32,6 +31,7 @@ pub enum Accent {
     Orange,
     Amber,
     Green,
+    #[default]
     Teal,
     Slate,
 }
@@ -49,7 +49,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             theme: Theme::System,
-            accent: Accent::Sky,
+            accent: Accent::default(),
             show_hidden: false,
             view: View::Grid,
         }
