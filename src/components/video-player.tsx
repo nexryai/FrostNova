@@ -242,7 +242,18 @@ const VideoPlayer = forwardRef<HTMLMediaElement, VideoPlayerProps>(({ src, onErr
             </div>
 
             <div className="relative z-10 flex h-full w-full items-center justify-center">
-                <video ref={videoRef} src={src} autoPlay playsInline className={`max-h-full max-w-full cursor-pointer object-contain ${!isFullWidth ? "rounded-lg" : ""}`} onClick={togglePlay} onError={onError} />
+                <video
+                    ref={videoRef}
+                    src={src}
+                    preload="metadata"
+                    onLoadedMetadata={(event) => {
+                        void event.currentTarget.play().catch(() => {});
+                    }}
+                    playsInline
+                    className={`max-h-full max-w-full cursor-pointer object-contain ${!isFullWidth ? "rounded-lg" : ""}`}
+                    onClick={togglePlay}
+                    onError={onError}
+                />
             </div>
             {/* Custom Controls */}
             <div className={`fixed right-0 bottom-0 left-0 z-20 bg-linear-to-t from-black/90 via-black/60 to-transparent p-4 transition-opacity duration-300 ${showControls ? "opacity-100" : "opacity-0"}`}>
