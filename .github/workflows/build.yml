@@ -1,0 +1,37 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-buildx-action@v4
+
+      # The Dockerfile checks formatting, lints, runs the tests and builds
+      # the single frostnova executable with the frontend embedded.
+      - name: Build
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          target: artifact
+          outputs: type=local,dest=out
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Upload
+        uses: actions/upload-artifact@v7
+        with:
+          name: frostnova-linux-x86_64
+          path: out/frostnova
+          if-no-files-found: error
