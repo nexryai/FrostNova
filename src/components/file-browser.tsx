@@ -383,7 +383,7 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
 
     // Keyboard shortcuts for the whole window.
     const handleKey = useEffectEvent((event: KeyboardEvent) => {
-        if (editing || nameRequest || trashTarget || deleteTarget || openWithTarget || propertiesTarget || settingsOpen || document.querySelector('[role="alertdialog"][data-open]')) {
+        if (editing || nameRequest || trashTarget || deleteTarget || openWithTarget || propertiesTarget || settingsOpen || document.querySelector('[role="alertdialog"][data-open], [role="dialog"][data-open]')) {
             return;
         }
         const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
@@ -508,7 +508,7 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
     });
 
     const handleExternalDrop = useEffectEvent((payload: DragDropEvent) => {
-        if (viewer || editing || nameRequest || trashTarget || deleteTarget || openWithTarget || propertiesTarget || settingsOpen || document.querySelector('[role="alertdialog"][data-open]')) {
+        if (viewer || editing || nameRequest || trashTarget || deleteTarget || openWithTarget || propertiesTarget || settingsOpen || document.querySelector('[role="alertdialog"][data-open], [role="dialog"][data-open]')) {
             return;
         }
         if (payload.type === "leave") {
@@ -818,21 +818,29 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
                     <span className="pointer-events-none">FrostNova</span>
                 </div>
                 <nav className="flex flex-1 flex-col gap-0.5 overflow-y-auto px-2 pb-2">
-                    <p className="px-2 pt-2 pb-1 text-xs font-medium text-muted-foreground">Places</p>
-                    {places.map((place) => (
-                        <Button
-                            key={place.icon}
-                            variant="ghost"
-                            data-drop-path={place.path}
-                            data-active={current === place.path}
-                            className={cn("justify-start gap-2.5 font-normal data-[active=true]:bg-muted data-[active=true]:font-medium", dropTarget === place.path && "ring-2 ring-brand")}
-                            onClick={() => void visit(place.path)}
-                        >
-                            <PlaceIcon name={place.icon} />
-                            {place.label}
-                        </Button>
-                    ))}
+                    <p className="px-2 pt-2 pb-1 text-xs font-medium text-muted-foreground">User Folders</p>
+                    {places
+                        .filter((place) => place.icon !== "root")
+                        .map((place) => (
+                            <Button
+                                key={place.icon}
+                                variant="ghost"
+                                data-drop-path={place.path}
+                                data-active={current === place.path}
+                                className={cn("justify-start gap-2.5 font-normal data-[active=true]:bg-muted data-[active=true]:font-medium", dropTarget === place.path && "ring-2 ring-brand")}
+                                onClick={() => void visit(place.path)}
+                            >
+                                <PlaceIcon name={place.icon} />
+                                {place.label}
+                            </Button>
+                        ))}
                     <StorageVolumes
+                        root={
+                            <Button variant="ghost" data-drop-path="/" data-active={current === "/"} className={cn("justify-start gap-2.5 font-normal data-[active=true]:bg-muted data-[active=true]:font-medium", dropTarget === "/" && "ring-2 ring-brand")} onClick={() => void visit("/")}>
+                                <PlaceIcon name="root" />
+                                File System
+                            </Button>
+                        }
                         onVisit={(path) => void visit(path)}
                         onUnmount={(path) => {
                             if (currentRef.current === path || currentRef.current.startsWith(`${path}/`)) {

@@ -181,7 +181,7 @@ pub fn run_helper(args: Vec<String>) -> ExitCode {
     }
 }
 
-fn root_directory(path: &Path) -> Result<(), String> {
+pub(crate) fn root_directory(path: &Path) -> Result<(), String> {
     match fs::create_dir(path) {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}

@@ -3,6 +3,7 @@ mod archive;
 mod archive_name;
 mod files;
 mod launcher;
+mod network_drives;
 mod properties;
 mod sandbox;
 mod settings;
@@ -86,6 +87,9 @@ fn main() -> ExitCode {
     {
         Some(archive::EXTRACT_MODE) => return archive::run_child(arguments),
         Some(storage::MODE) => return storage::run_helper(std::env::args().skip(2).collect()),
+        Some(network_drives::MODE) => {
+            return network_drives::run_helper(std::env::args().skip(2).collect());
+        }
         _ => {}
     }
     if unsafe { libc::geteuid() } == 0 {
@@ -134,6 +138,9 @@ fn main() -> ExitCode {
             settings::save_settings,
             storage::storage_volumes,
             storage::storage_mount,
+            network_drives::network_drives,
+            network_drives::add_network_drive,
+            network_drives::network_drive_mount,
             properties::file_properties,
         ])
         .setup(|app| {

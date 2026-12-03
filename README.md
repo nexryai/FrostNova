@@ -86,7 +86,7 @@ The window has no title bar. Drag the header to move it in floating mode.
 
 ## External storage and file properties
 
-**External Storage** in the sidebar lists supported removable and hot-plug volumes
+**File Systems** in the sidebar lists the root directory and supported removable and hot-plug volumes
 with a filesystem UUID. Select an unmounted volume to mount it at
 `/var/frostnova/mnt/<UUID>`. Use its eject button to unmount it. Volumes mounted
 elsewhere can be opened at their existing location.
@@ -103,6 +103,18 @@ Run `frostnova` as your normal user. A running Polkit authentication agent and
 provided by `polkit`. Supported kernel filesystems include FAT, exFAT, NTFS
 (via `ntfs3`), ext2/3/4, Btrfs, XFS, ISO 9660 and UDF. Filesystems with Unix
 permissions keep their existing ownership and permissions.
+
+In the **Network Drives** section, choose **Add Network Drive** and enter a
+name and share address: `nas.example:/exports/files` for NFS v4 or
+`//nas.example/public` for an SMB 3 guest share. The list is saved locally
+without contacting the server. Click a saved drive to mount and open it;
+its eject button unmounts it. Install the kernel mount helpers for your
+protocol (`nfs-utils` or `cifs-utils` on Fedora).
+
+Mounts use `/var/frostnova/network/<uid>/<share-id>`. Only the Polkit-authorized
+helper mounts them. The optional **Add to /etc/fstab** switch also requires
+authorization and writes a `noauto,_netdev` entry; registration does not mount
+the share or connect to it. SMB shares requiring credentials are not supported.
 
 Right-click an item and choose **Properties** to see its MIME type, size,
 modification time, permissions, and ownership. The `file` utility improves MIME

@@ -69,10 +69,25 @@ impl Launcher {
     }
 
     pub fn storage(&self, uuid: &str, unmount: bool) -> Result<(), String> {
-        let mut socket = self.0.lock().unwrap();
         let action: &[u8] = if unmount { b"unmount" } else { b"mount" };
-        Self::send_to(socket.get_mut(), &[b"storage", action, uuid.as_bytes()])
-            .map_err(|error| error.to_string())?;
+        self.request(&[b"storage", action, uuid.as_bytes()])
+    }
+
+    pub fn network(&self, action: &str, protocol: &str, source: &str) -> Result<(), String> {
+        self.request(&[
+            b"network",
+            action.as_bytes(),
+            protocol.as_bytes(),
+            source.as_bytes(),
+        ])
+    }
+
+    fn request(&self, fields: &[&[u8]]) -> Result<(), String> {
+        let mut socket = self
+            .0
+            .try_lock()
+            .map_err(|_| "Another storage operation is in progress")?;
+        Self::send_to(socket.get_mut(), fields).map_err(|error| error.to_string())?;
         let mut reply = String::new();
         if socket
             .read_line(&mut reply)
@@ -114,11 +129,24 @@ fn serve(input: UnixStream) {
                 let (Some(action), Some(uuid)) = (field(&mut input), field(&mut input)) else {
                     break;
                 };
-                let result = elevate(&action, &uuid);
-                if writeln!(
+                if reply(
                     input.get_mut(),
-                    "{}",
-                    serde_json::to_string(&result).unwrap()
+                    elevate(crate::storage::MODE, &[&action, &uuid]),
+                )
+                .is_err()
+                {
+                    break;
+                }
+            }
+            b"network" => {
+                let (Some(action), Some(protocol), Some(source)) =
+                    (field(&mut input), field(&mut input), field(&mut input))
+                else {
+                    break;
+                };
+                if reply(
+                    input.get_mut(),
+                    elevate(crate::network_drives::MODE, &[&action, &protocol, &source]),
                 )
                 .is_err()
                 {
@@ -130,7 +158,11 @@ fn serve(input: UnixStream) {
     }
 }
 
-fn elevate(action: &[u8], uuid: &[u8]) -> Result<(), String> {
+fn reply(socket: &mut UnixStream, result: Result<(), String>) -> io::Result<()> {
+    writeln!(socket, "{}", serde_json::to_string(&result)?)
+}
+
+fn elevate(mode: &str, arguments: &[&[u8]]) -> Result<(), String> {
     let executable = std::env::current_exe()
         .and_then(std::fs::canonicalize)
         .map_err(|error| error.to_string())?;
@@ -143,9 +175,8 @@ fn elevate(action: &[u8], uuid: &[u8]) -> Result<(), String> {
     let result = Command::new("/usr/bin/pkexec")
         .arg("--disable-internal-agent")
         .arg(executable)
-        .arg(crate::storage::MODE)
-        .arg(OsStr::from_bytes(action))
-        .arg(OsStr::from_bytes(uuid))
+        .arg(mode)
+        .args(arguments.iter().map(|value| OsStr::from_bytes(value)))
         .stdin(Stdio::null())
         .output()
         .map_err(|error| format!("Could not start pkexec: {error}"))?;

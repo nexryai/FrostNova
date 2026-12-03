@@ -74,6 +74,18 @@ export interface StorageVolume {
     managed: boolean;
 }
 
+export interface NetworkDrive {
+    name: string;
+    protocol: "nfs" | "cifs";
+    source: string;
+}
+
+export interface NetworkDriveStatus {
+    drive: NetworkDrive;
+    mountpoint: string;
+    mounted: boolean;
+}
+
 export interface FileProperties {
     mime: string;
     size: number;
@@ -102,6 +114,9 @@ export interface FileProperties {
 export const api = {
     storageVolumes: () => invoke<StorageVolume[]>("storage_volumes"),
     storageMount: (uuid: string, unmount: boolean) => invoke<void>("storage_mount", { uuid, unmount }),
+    networkDrives: () => invoke<NetworkDriveStatus[]>("network_drives"),
+    addNetworkDrive: (drive: NetworkDrive, fstab: boolean) => invoke<NetworkDriveStatus>("add_network_drive", { drive, fstab }),
+    networkDriveMount: (drive: NetworkDrive, unmount: boolean) => invoke<string>("network_drive_mount", { protocol: drive.protocol, source: drive.source, unmount }),
     fileProperties: (path: string) => invoke<FileProperties>("file_properties", { path }),
     launch: () => invoke<Launch>("launch"),
     places: () => invoke<Place[]>("places"),
