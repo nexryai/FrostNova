@@ -29,7 +29,7 @@ export default function MediaPage({ entry, tracks, onSelect, onClose, onTrash }:
     useEffect(() => {
         const handleKey = (event: KeyboardEvent) => {
             const media = mediaRef.current;
-            if (!media || event.ctrlKey || event.altKey || event.metaKey) return;
+            if (!media || event.ctrlKey || event.altKey || event.metaKey || (event.target instanceof Element && event.target.closest("select"))) return;
             if (event.key === " " || event.key === "k") {
                 event.preventDefault();
                 if (media.paused) void media.play();
@@ -127,7 +127,7 @@ export default function MediaPage({ entry, tracks, onSelect, onClose, onTrash }:
                 <div className="relative min-h-0 flex-1">
                     {failed || (
                         <div className="h-full overflow-hidden">
-                            <VideoPlayer ref={mediaRef} src={url} onError={reportError} />
+                            <VideoPlayer key={url} ref={mediaRef} src={url} onError={reportError} />
                         </div>
                     )}
                 </div>

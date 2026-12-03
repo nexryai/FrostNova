@@ -7,12 +7,25 @@ import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "re
 
 import { IconMaximize, IconPictureInPicture, IconPlayerPause, IconPlayerPlay, IconSettings, IconVolume, IconVolumeOff } from "@tabler/icons-react";
 
+
 interface VideoPlayerProps {
     src: string;
     onError?: () => void;
 }
 
 const AMBIENT_INTERVAL_MS = 500;
+
+// WebKitGTK exposes the HTML audioTracks API, which is not in TypeScript's DOM library.
+interface AudioTrack {
+    id: string;
+    label: string;
+    language: string;
+    enabled: boolean;
+}
+interface TrackList extends EventTarget, ArrayLike<AudioTrack> {}
+function audioTracks(video: HTMLVideoElement | null) {
+    return (video as (HTMLVideoElement & { audioTracks?: TrackList }) | null)?.audioTracks;
+}
 
 const VideoPlayer = forwardRef<HTMLMediaElement, VideoPlayerProps>(({ src, onError }, ref) => {
     const videoRef = useRef<HTMLVideoElement>(null);
@@ -31,6 +44,28 @@ const VideoPlayer = forwardRef<HTMLMediaElement, VideoPlayerProps>(({ src, onErr
     const [showControls, setShowControls] = useState(true);
     const [buffered, setBuffered] = useState(0);
     const [isFullWidth, setIsFullWidth] = useState(false);
+    const [tracks, setTracks] = useState<{ id: string; name: string; enabled: boolean }[]>([]);
+
+    useEffect(() => {
+        const video = videoRef.current;
+        const list = audioTracks(video);
+        if (!video || !list) return;
+        const refresh = () =>
+            setTracks(
+                Array.from(list, (track, index) => ({
+                    id: track.id || String(index),
+                    name: [track.label, track.language].filter(Boolean).join(" · ") || `Track ${index + 1}`,
+                    enabled: track.enabled,
+                })),
+            );
+        refresh();
+        video.addEventListener("loadedmetadata", refresh);
+        for (const event of ["addtrack", "removetrack", "change"]) list.addEventListener(event, refresh);
+        return () => {
+            video.removeEventListener("loadedmetadata", refresh);
+            for (const event of ["addtrack", "removetrack", "change"]) list.removeEventListener(event, refresh);
+        };
+    }, []);
 
     useImperativeHandle<HTMLMediaElement | null, HTMLMediaElement | null>(ref, () => videoRef.current, []);
 
@@ -256,7 +291,7 @@ const VideoPlayer = forwardRef<HTMLMediaElement, VideoPlayerProps>(({ src, onErr
                 />
             </div>
             {/* Custom Controls */}
-            <div className={`fixed right-0 bottom-0 left-0 z-20 bg-linear-to-t from-black/90 via-black/60 to-transparent p-4 transition-opacity duration-300 ${showControls ? "opacity-100" : "opacity-0"}`}>
+            <div className={`fixed right-0 bottom-0 left-0 z-20 bg-linear-to-t from-black/90 via-black/60 to-transparent p-4 transition-opacity duration-300 ${showControls || showSpeedMenu ? "opacity-100" : "opacity-0"}`}>
                 {/* Progress Bar */}
                 <div className="mb-4">
                     <div className="group/progress relative h-1.5 cursor-pointer rounded-full bg-white/20" onClick={handleSeek}>
@@ -304,11 +339,33 @@ const VideoPlayer = forwardRef<HTMLMediaElement, VideoPlayerProps>(({ src, onErr
                     <div className="flex items-center gap-2">
                         {/* Speed */}
                         <div className="relative">
-                            <button type="button" onClick={() => setShowSpeedMenu(!showSpeedMenu)} className="flex h-8 w-8 items-center justify-center rounded-full transition-colors hover:bg-white/10">
+                            <button type="button" aria-label="Playback settings" aria-expanded={showSpeedMenu} onClick={() => setShowSpeedMenu(!showSpeedMenu)} className="flex h-8 w-8 items-center justify-center rounded-full transition-colors hover:bg-white/10">
                                 <IconSettings size={18} className="text-white" />
                             </button>
                             {showSpeedMenu && (
-                                <div className="absolute right-0 bottom-full mb-2 w-32 overflow-hidden rounded-lg bg-gray-800/50 shadow-xl backdrop-blur-sm">
+                                <div className="absolute right-0 bottom-full mb-2 max-h-[65vh] w-56 overflow-y-auto rounded-lg bg-gray-900/95 p-2 text-white shadow-xl">
+                                    {tracks.length > 0 && (
+                                        <label className="mb-2 grid gap-1 text-xs">
+                                            Audio track
+                                            <select
+                                                className="appearance-none rounded bg-gray-800 px-2 py-1 text-white"
+                                                value={tracks.findIndex((t) => t.enabled)}
+                                                onChange={(event) => {
+                                                    const list = audioTracks(videoRef.current);
+                                                    const index = Number(event.target.value);
+                                                    if (!list?.[index]) return;
+                                                    for (let n = 0; n < list.length; n++) list[n].enabled = n === index;
+                                                }}
+                                            >
+                                                {tracks.map((track, index) => (
+                                                    <option key={track.id} value={index}>
+                                                        {index + 1}. {track.name}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        </label>
+                                    )}
+                                    <p className="px-2 text-xs text-gray-300">Playback speed</p>
                                     {speedOptions.map((speed) => (
                                         <button type="button" key={speed} onClick={() => changePlaybackRate(speed)} className={`block w-full px-4 py-2 text-left text-sm transition-colors hover:bg-white/10 ${playbackRate === speed ? "font-bold text-white" : "text-gray-200"}`}>
                                             {speed}x
