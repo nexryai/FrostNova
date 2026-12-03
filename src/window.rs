@@ -38,6 +38,7 @@ struct Browser {
     next_photo: gtk::Button,
     clipboard: RefCell<Option<(PathBuf, bool)>>,
     transferring: Cell<bool>,
+    active_drag: RefCell<Option<gtk::DragSource>>,
 }
 
 pub fn open(app: &gtk::Application, requested: Option<&Path>) {
@@ -221,11 +222,35 @@ pub fn open(app: &gtk::Application, requested: Option<&Path>) {
         next_photo: next_photo.clone(),
         clipboard: RefCell::new(None),
         transferring: Cell::new(false),
+        active_drag: RefCell::new(None),
     });
     drag_browser.replace(Rc::downgrade(&browser));
     add_drop_target(&browser.views, &drag_browser, |browser| {
         Some(browser.current())
     });
+    let weak = Rc::downgrade(&browser);
+    context_menu(
+        &browser.views,
+        &[
+            ("New Folder", "win.new-folder"),
+            ("Paste", "win.paste"),
+            ("Reload Folder", "win.reload"),
+        ],
+        move |widget, x, y| {
+            let Some(browser) = weak.upgrade() else {
+                return false;
+            };
+            let mut picked = widget.pick(x, y, gtk::PickFlags::DEFAULT);
+            while let Some(child) = picked {
+                if child.has_css_class("file-item") {
+                    return false;
+                }
+                picked = child.parent();
+            }
+            browser.selection.unselect_all();
+            true
+        },
+    );
     for (label, icon, path) in places(&home) {
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         row.append(&gtk::Image::from_icon_name(icon));
@@ -302,6 +327,11 @@ pub fn open(app: &gtk::Application, requested: Option<&Path>) {
         browser.edit_name(true)
     });
     bind(app, &browser, "trash", &["Delete"], Browser::trash);
+    bind(app, &browser, "open-item", &[], |browser| {
+        if let Some(item) = browser.selected() {
+            browser.activate(&item.path);
+        }
+    });
     bind(app, &browser, "copy", &["<Control>c"], |browser| {
         browser.stage(false)
     });
@@ -330,7 +360,10 @@ pub fn open(app: &gtk::Application, requested: Option<&Path>) {
         browser.parent()
     });
     bind(app, &browser, "close-preview", &["Escape"], |browser| {
-        if browser.stack.visible_child_name().as_deref() == Some("preview") {
+        let source = browser.active_drag.take();
+        if let Some(source) = source {
+            source.drag_cancel();
+        } else if browser.stack.visible_child_name().as_deref() == Some("preview") {
             browser.close_preview();
         } else {
             browser.search.set_text("");
@@ -734,7 +767,13 @@ fn add_drop_target(
     browser: &DragBrowser,
     destination: impl Fn(&Browser) -> Option<PathBuf> + 'static,
 ) {
-    let target = gtk::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY);
+    let target = gtk::DropTarget::new(
+        gdk::FileList::static_type(),
+        gdk::DragAction::COPY | gdk::DragAction::MOVE,
+    );
+    widget.add_css_class("finder-drop-target");
+    target.connect_enter(|target, _, _| drop_action(target));
+    target.connect_motion(|target, _, _| drop_action(target));
     let destination = Rc::new(destination);
     let resolve = destination.clone();
     let owner = browser.clone();
@@ -751,7 +790,7 @@ fn add_drop_target(
                 .is_some_and(|browser| !browser.transferring.get() && resolve(&browser).is_some())
     });
     let owner = browser.clone();
-    target.connect_drop(move |_, value, _, _| {
+    target.connect_drop(move |target, value, _, _| {
         let Some(browser) = owner.borrow().upgrade() else {
             return false;
         };
@@ -772,9 +811,81 @@ fn add_drop_target(
                 .set_text("Only local files can be copied here");
             return false;
         };
-        browser.transfer_items(sources, directory, false, false)
+        let canonical_directory = directory
+            .canonicalize()
+            .unwrap_or_else(|_| directory.clone());
+        let sources = sources
+            .into_iter()
+            .filter(|source| {
+                let same_parent = source.parent().is_some_and(|parent| {
+                    parent == directory
+                        || parent
+                            .canonicalize()
+                            .is_ok_and(|path| path == canonical_directory)
+                });
+                let on_itself = source == &directory
+                    || (source.is_dir()
+                        && source
+                            .canonicalize()
+                            .is_ok_and(|path| path == canonical_directory));
+                !same_parent && !on_itself
+            })
+            .collect::<Vec<_>>();
+        if sources.is_empty() {
+            return false;
+        }
+        let cut = drop_action(target) == gdk::DragAction::MOVE;
+        browser.transfer_items(sources, directory, cut, false)
     });
     widget.add_controller(target);
+}
+
+fn drop_action(target: &gtk::DropTarget) -> gdk::DragAction {
+    let Some(drop) = target.current_drop() else {
+        return gdk::DragAction::empty();
+    };
+    if drop.drag().is_some()
+        && drop.actions().contains(gdk::DragAction::MOVE)
+        && !target
+            .current_event_state()
+            .contains(gdk::ModifierType::CONTROL_MASK)
+    {
+        gdk::DragAction::MOVE
+    } else {
+        drop.actions() & gdk::DragAction::COPY
+    }
+}
+
+fn context_menu(
+    widget: &impl IsA<gtk::Widget>,
+    actions: &[(&str, &str)],
+    prepare: impl Fn(&gtk::Widget, f64, f64) -> bool + 'static,
+) {
+    let model = gio::Menu::new();
+    for (label, action) in actions {
+        model.append(Some(label), Some(action));
+    }
+    let click = gtk::GestureClick::new();
+    click.set_button(gdk::BUTTON_SECONDARY);
+    click.connect_pressed(move |gesture, _, x, y| {
+        let Some(widget) = gesture.widget() else {
+            return;
+        };
+        if !prepare(&widget, x, y) {
+            return;
+        }
+        gesture.set_state(gtk::EventSequenceState::Claimed);
+        let menu = gtk::PopoverMenu::from_model(Some(&model));
+        menu.add_css_class("finder-context-menu");
+        menu.set_parent(&widget);
+        menu.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+        menu.connect_closed(|menu| {
+            let menu = menu.clone();
+            glib::idle_add_local_once(move || menu.unparent());
+        });
+        menu.popup();
+    });
+    widget.add_controller(click);
 }
 
 fn factory(grid: bool, browser: &DragBrowser) -> gtk::SignalListItemFactory {
@@ -801,7 +912,7 @@ fn factory(grid: bool, browser: &DragBrowser) -> gtk::SignalListItemFactory {
         row.append(&icon);
         row.append(&name);
         let source = gtk::DragSource::builder()
-            .actions(gdk::DragAction::COPY)
+            .actions(gdk::DragAction::COPY | gdk::DragAction::MOVE)
             .build();
         let weak_item = item.downgrade();
         source.connect_prepare(move |_, _, _| {
@@ -815,7 +926,66 @@ fn factory(grid: bool, browser: &DragBrowser) -> gtk::SignalListItemFactory {
                 &gdk::FileList::from_array(&[file]).to_value(),
             ))
         });
+        let weak_item = item.downgrade();
+        let owner = browser.clone();
+        source.connect_drag_begin(move |source, drag| {
+            if let Some(browser) = owner.borrow().upgrade() {
+                browser.active_drag.replace(Some(source.clone()));
+            }
+            let Some(object) = weak_item
+                .upgrade()
+                .and_then(|item| item.item())
+                .and_downcast::<glib::BoxedAnyObject>()
+            else {
+                return;
+            };
+            let entry = object.borrow::<Entry>();
+            let card = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            card.add_css_class("finder-drag-preview");
+            let icon = gtk::Image::from_icon_name(if entry.directory {
+                "folder-symbolic"
+            } else {
+                "text-x-generic-symbolic"
+            });
+            icon.set_pixel_size(20);
+            let label = gtk::Label::builder()
+                .label(&entry.name)
+                .max_width_chars(30)
+                .ellipsize(gtk::pango::EllipsizeMode::Middle)
+                .build();
+            card.append(&icon);
+            card.append(&label);
+            gtk::DragIcon::for_drag(drag).set_child(Some(&card));
+        });
+        let owner = browser.clone();
+        source.connect_drag_end(move |_, _, _| {
+            if let Some(browser) = owner.borrow().upgrade() {
+                browser.active_drag.take();
+            }
+        });
         row.add_controller(source);
+        let weak_item = item.downgrade();
+        let owner = browser.clone();
+        context_menu(
+            &row,
+            &[
+                ("Open", "win.open-item"),
+                ("Cut", "win.cut"),
+                ("Copy", "win.copy"),
+                ("Rename", "win.rename"),
+                ("Move to Trash", "win.trash"),
+            ],
+            move |_, _, _| {
+                let Some(browser) = owner.borrow().upgrade() else {
+                    return false;
+                };
+                let Some(item) = weak_item.upgrade() else {
+                    return false;
+                };
+                browser.selection.set_selected(item.position());
+                browser.selected().is_some()
+            },
+        );
         let weak_item = item.downgrade();
         add_drop_target(&row, &browser, move |_| {
             let object = weak_item

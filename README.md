@@ -4,8 +4,11 @@ A GTK 4 file manager with a photo viewer and a local media player for Sway,
 Hyprland, and MangoWM. The file browser has place shortcuts, a location field,
 history, a folder filter, and grid and list views. Open a photo to browse other
 photos in the same folder. Open a video or audio file to access playback controls.
-Drag files onto a folder or a sidebar destination to copy them. You can also
-drop local files from another application into the current folder.
+Drag an item onto a folder or a sidebar destination to move it within the
+window. Hold Ctrl to copy. Drop an item back into its current folder to cancel
+the operation. Drops from another application
+copy local files into the target folder. Right-click an item or the empty
+area for available actions.
 
 ## Build and launch
 
@@ -44,7 +47,9 @@ LGPL.
 ## Appearance
 
 The app loads GTK CSS from `${XDG_CONFIG_HOME:-$HOME/.config}/sway-finder/style.css`.
-The bundled stylesheet is in `assets/style.css`.
+The bundled stylesheet is in `assets/style.css`. Use `.finder-drag-preview`
+to style the card under the pointer and `.finder-drop-target:drop(active)`
+to style the active drop destination.
 
 MangoWM sessions use the same 0.64 background alpha as the local Foot preset.
 On another compositor, set `SWAY_FINDER_TRANSPARENT=1` before launching the
