@@ -82,6 +82,15 @@ impl Launcher {
         ])
     }
 
+    pub fn smb(&self, source: &str, account: &str, password: &str) -> Result<(), String> {
+        self.request(&[
+            b"smb",
+            source.as_bytes(),
+            account.as_bytes(),
+            password.as_bytes(),
+        ])
+    }
+
     fn request(&self, fields: &[&[u8]]) -> Result<(), String> {
         let mut socket = self
             .0
@@ -131,7 +140,7 @@ fn serve(input: UnixStream) {
                 };
                 if reply(
                     input.get_mut(),
-                    elevate(crate::storage::MODE, &[&action, &uuid]),
+                    elevate(crate::storage::MODE, &[&action, &uuid], None),
                 )
                 .is_err()
                 {
@@ -146,10 +155,29 @@ fn serve(input: UnixStream) {
                 };
                 if reply(
                     input.get_mut(),
-                    elevate(crate::network_drives::MODE, &[&action, &protocol, &source]),
+                    elevate(
+                        crate::network_drives::MODE,
+                        &[&action, &protocol, &source],
+                        None,
+                    ),
                 )
                 .is_err()
                 {
+                    break;
+                }
+            }
+            b"smb" => {
+                let (Some(source), Some(account), Some(password)) =
+                    (field(&mut input), field(&mut input), field(&mut input))
+                else {
+                    break;
+                };
+                let result = elevate(
+                    crate::network_drives::MODE,
+                    &[b"mount", b"cifs", &source, &account],
+                    Some(&password),
+                );
+                if reply(input.get_mut(), result).is_err() {
                     break;
                 }
             }
@@ -162,7 +190,7 @@ fn reply(socket: &mut UnixStream, result: Result<(), String>) -> io::Result<()> 
     writeln!(socket, "{}", serde_json::to_string(&result)?)
 }
 
-fn elevate(mode: &str, arguments: &[&[u8]]) -> Result<(), String> {
+fn elevate(mode: &str, arguments: &[&[u8]], password: Option<&[u8]>) -> Result<(), String> {
     let executable = std::env::current_exe()
         .and_then(std::fs::canonicalize)
         .map_err(|error| error.to_string())?;
@@ -172,12 +200,17 @@ fn elevate(mode: &str, arguments: &[&[u8]]) -> Result<(), String> {
             return Err("Install frostnova in a root-owned location, such as /usr/local/bin, to enable mounting".to_owned());
         }
     }
+    let stdin = if let Some(password) = password {
+        crate::network_drives::password_input(password)?
+    } else {
+        Stdio::null()
+    };
     let result = Command::new("/usr/bin/pkexec")
         .arg("--disable-internal-agent")
         .arg(executable)
         .arg(mode)
         .args(arguments.iter().map(|value| OsStr::from_bytes(value)))
-        .stdin(Stdio::null())
+        .stdin(stdin)
         .output()
         .map_err(|error| format!("Could not start pkexec: {error}"))?;
     if result.status.success() {

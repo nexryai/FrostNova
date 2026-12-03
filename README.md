@@ -113,13 +113,16 @@ permissions keep their existing ownership and permissions.
 
 In the **Network Drives** section, choose **Add Network Drive** and enter a
 name and share address: `nas.example:/exports/files` for NFS v4 or
-`//nas.example/public` for an SMB 3 guest share. The list is saved locally
+`//nas.example/public` for an SMB 3 share. Leave the username blank for guest
+access, or enter `username` or `DOMAIN\username`. The list is saved locally
 without contacting the server. Click a saved drive to mount and open it;
 its eject button unmounts it. Install the kernel mount helpers for your
 protocol (`nfs-utils` or `cifs-utils` on Fedora).
 
 Mounts use `/var/frostnova/network/<uid>/<share-id>`. Only the Polkit-authorized
-helper mounts them. SMB shares requiring credentials are not supported.
+helper mounts them. For authenticated SMB, FrostNova asks for the password on
+each mount. Only the username is saved; the password is passed to the helper
+through a private descriptor.
 
 Right-click an item and choose **Properties** to see its MIME type, size,
 modification time, permissions, and ownership. The `file` utility improves MIME

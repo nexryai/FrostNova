@@ -20,6 +20,8 @@ export function StorageVolumes({ root, onVisit, onUnmount }: { root: ReactNode; 
     const [formError, setFormError] = useState<string | null>(null);
     const [name, setName] = useState("");
     const [source, setSource] = useState("");
+    const [username, setUsername] = useState("");
+    const [signIn, setSignIn] = useState<NetworkDrive | null>(null);
     const [protocol, setProtocol] = useState<NetworkDrive["protocol"]>("nfs");
     const refresh = useCallback(async () => {
         await Promise.all([
@@ -71,10 +73,11 @@ export function StorageVolumes({ root, onVisit, onUnmount }: { root: ReactNode; 
         setBusy(true);
         setFormError(null);
         try {
-            await api.addNetworkDrive({ name, protocol, source });
+            await api.addNetworkDrive({ name, protocol, source, username: protocol === "cifs" ? username : "" });
             setAdding(false);
             setName("");
             setSource("");
+            setUsername("");
             await refresh();
         } catch (error) {
             setFormError(errorMessage(error));
@@ -120,7 +123,18 @@ export function StorageVolumes({ root, onVisit, onUnmount }: { root: ReactNode; 
                 {driveError && <p className="px-2 py-1 text-xs text-muted-foreground">{driveError}</p>}
                 {drives.map(({ drive, mountpoint, mounted }) => (
                     <div key={mountpoint} className="flex items-center">
-                        <Button variant="ghost" className="min-w-0 flex-1 justify-start font-normal" title={drive.source} disabled={busy} data-drop-path={mounted ? mountpoint : undefined} onClick={() => (mounted ? onVisit(mountpoint) : void changeMount(() => api.networkDriveMount(drive, false), false))}>
+                        <Button
+                            variant="ghost"
+                            className="min-w-0 flex-1 justify-start font-normal"
+                            title={drive.source}
+                            disabled={busy}
+                            data-drop-path={mounted ? mountpoint : undefined}
+                            onClick={() => {
+                                if (mounted) onVisit(mountpoint);
+                                else if (drive.username) setSignIn(drive);
+                                else void changeMount(() => api.networkDriveMount(drive, false), false);
+                            }}
+                        >
                             <IconNetwork className="text-brand" />
                             <span className="truncate">{drive.name}</span>
                         </Button>
@@ -169,12 +183,18 @@ export function StorageVolumes({ root, onVisit, onUnmount }: { root: ReactNode; 
                             }}
                         >
                             <ToggleGroupItem value="nfs">NFS v4</ToggleGroupItem>
-                            <ToggleGroupItem value="cifs">SMB (guest)</ToggleGroupItem>
+                            <ToggleGroupItem value="cifs">SMB 3</ToggleGroupItem>
                         </ToggleGroup>
                         <div className="grid gap-2">
                             <Label htmlFor="drive-source">Share address</Label>
                             <Input id="drive-source" required maxLength={512} spellCheck={false} placeholder={protocol === "nfs" ? "nas.example:/exports/files" : "//nas.example/public"} value={source} disabled={busy} onChange={(event) => setSource(event.target.value)} />
                         </div>
+                        {protocol === "cifs" && (
+                            <div className="grid gap-2">
+                                <Label htmlFor="smb-account">Username (leave blank for guest)</Label>
+                                <Input id="smb-account" placeholder="Username or DOMAIN\username" value={username} disabled={busy} onChange={(event) => setUsername(event.target.value)} />
+                            </div>
+                        )}
                         {formError && (
                             <p role="alert" className="text-destructive">
                                 {formError}
@@ -191,6 +211,44 @@ export function StorageVolumes({ root, onVisit, onUnmount }: { root: ReactNode; 
                     </form>
                 </DialogContent>
             </Dialog>
+            {signIn && (
+                <Dialog
+                    open
+                    onOpenChange={(open) => {
+                        if (!open) setSignIn(null);
+                    }}
+                >
+                    <DialogContent>
+                        <DialogHeader>
+                            <DialogTitle>Connect to {signIn.name}</DialogTitle>
+                            <DialogDescription>
+                                {signIn.username} · {signIn.source}
+                            </DialogDescription>
+                        </DialogHeader>
+                        <form
+                            autoComplete="off"
+                            className="grid gap-4"
+                            onSubmit={(event) => {
+                                event.preventDefault();
+                                const password = new FormData(event.currentTarget).get("password");
+                                if (typeof password !== "string" || busy) return;
+                                const drive = signIn;
+                                setSignIn(null);
+                                void changeMount(() => api.networkDriveMount(drive, false, password), false);
+                            }}
+                        >
+                            <Label htmlFor="smb-password">SMB password</Label>
+                            <Input id="smb-password" name="password" type="password" required autoFocus />
+                            <DialogFooter>
+                                <Button type="button" variant="outline" onClick={() => setSignIn(null)}>
+                                    Cancel
+                                </Button>
+                                <Button type="submit">Connect</Button>
+                            </DialogFooter>
+                        </form>
+                    </DialogContent>
+                </Dialog>
+            )}
         </>
     );
 }

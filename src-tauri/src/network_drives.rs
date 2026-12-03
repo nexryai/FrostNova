@@ -4,7 +4,9 @@ use sha2::{Digest, Sha256};
 use std::{
     fmt::Write as _,
     fs::{self, File},
-    io,
+    io::{self, Read, Write},
+    os::fd::OwnedFd,
+    os::unix::net::UnixStream,
     path::{Path, PathBuf},
     process::{Command, ExitCode, Stdio},
 };
@@ -18,6 +20,8 @@ pub struct Drive {
     name: String,
     protocol: String,
     source: String,
+    #[serde(default)]
+    username: String,
 }
 
 #[derive(Serialize)]
@@ -65,6 +69,36 @@ fn target(uid: u32, protocol: &str, source: &str) -> PathBuf {
         write!(id, "{byte:02x}").expect("writing to a string cannot fail");
     }
     Path::new(ROOT).join(uid.to_string()).join(id)
+}
+
+// Accept ACCOUNT and DOMAIN\ACCOUNT. Never let an account supply mount options.
+fn account_valid(name: &str) -> bool {
+    let mut parts = name.split('\\');
+    let valid = |part: &str| {
+        !part.is_empty()
+            && part.len() <= 128
+            && part
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-@$ ".contains(&b))
+    };
+    parts.next().is_some_and(valid) && parts.next().is_none_or(valid) && parts.next().is_none()
+}
+
+fn password_valid(password: &[u8]) -> bool {
+    !password.is_empty()
+        && password.len() <= 255
+        && !password.iter().any(|b| matches!(b, 0 | b'\n' | b'\r'))
+}
+
+pub fn password_input(password: &[u8]) -> Result<Stdio, String> {
+    if !password_valid(password) {
+        return Err("Invalid SMB password".to_owned());
+    }
+    let (mut writer, reader) = UnixStream::pair().map_err(|error| error.to_string())?;
+    writer
+        .write_all(password)
+        .map_err(|error| error.to_string())?;
+    Ok(Stdio::from(OwnedFd::from(reader)))
 }
 
 fn mount_types(target: &Path) -> Result<Vec<String>, String> {
@@ -125,12 +159,18 @@ pub async fn add_network_drive(drive: Drive) -> Result<Status, String> {
             name: drive.name.trim().to_owned(),
             source: drive.source.trim().to_owned(),
             protocol: drive.protocol,
+            username: drive.username.trim().to_owned(),
         };
         if drive.name.is_empty()
             || drive.name.len() > 200
             || !source_valid(&drive.protocol, &drive.source)
         {
             return Err("Enter a name and a valid network share address.".to_owned());
+        }
+        if !drive.username.is_empty()
+            && (drive.protocol != "cifs" || !account_valid(&drive.username))
+        {
+            return Err("Enter an SMB account as username or DOMAIN\\username.".to_owned());
         }
         let path = config()?;
         let directory = path.parent().ok_or("Invalid configuration directory")?;
@@ -143,7 +183,7 @@ pub async fn add_network_drive(drive: Drive) -> Result<Status, String> {
             .iter_mut()
             .find(|item| item.protocol == drive.protocol && item.source == drive.source)
         {
-            existing.name.clone_from(&drive.name);
+            *existing = drive.clone();
         } else {
             drives.push(drive.clone());
         }
@@ -162,40 +202,64 @@ pub async fn network_drive_mount(
     protocol: String,
     source: String,
     unmount: bool,
+    password: Option<String>,
 ) -> Result<PathBuf, String> {
     let launcher = launcher.inner().clone();
     blocking(move || {
-        if !source_valid(&protocol, &source)
-            || !read_drives(&config()?)?
-                .iter()
-                .any(|drive| drive.protocol == protocol && drive.source == source)
-        {
-            return Err("The network drive is not registered".to_owned());
+        let drive = read_drives(&config()?)?
+            .into_iter()
+            .find(|drive| {
+                drive.protocol == protocol
+                    && drive.source == source
+                    && source_valid(&protocol, &source)
+            })
+            .ok_or("The network drive is not registered")?;
+        if !unmount && !drive.username.is_empty() {
+            let password = password.as_deref().ok_or("Enter the SMB password")?;
+            if protocol != "cifs"
+                || !account_valid(&drive.username)
+                || !password_valid(password.as_bytes())
+            {
+                return Err("Invalid SMB credentials".to_owned());
+            }
+            launcher.smb(&source, &drive.username, password)?;
+        } else {
+            launcher.network(
+                if unmount { "unmount" } else { "mount" },
+                &protocol,
+                &source,
+            )?;
         }
-        launcher.network(
-            if unmount { "unmount" } else { "mount" },
-            &protocol,
-            &source,
-        )?;
         Ok(target(uid(), &protocol, &source))
     })
     .await
 }
 
-fn options(protocol: &str, uid: u32, gid: u32) -> String {
+fn options(protocol: &str, uid: u32, gid: u32, account: Option<&str>) -> String {
     let options = "nosuid,nodev,noexec";
     if protocol == "nfs" {
         format!("{options},vers=4,retry=0")
     } else {
-        format!(
-            "{options},guest,username=guest,vers=3.0,uid={uid},gid={gid},file_mode=0600,dir_mode=0700"
-        )
+        let auth = match account {
+            Some(account) => match account.split_once('\\') {
+                Some((domain, user)) => format!("username={user},domain={domain}"),
+                None => format!("username={account}"),
+            },
+            None => "guest,username=guest".to_owned(),
+        };
+        format!("{options},{auth},vers=3.0,uid={uid},gid={gid},file_mode=0600,dir_mode=0700")
     }
 }
 
 fn operate(args: &[String]) -> Result<(), String> {
-    let [action, protocol, source] = args else {
-        return Err("Invalid network drive request".to_owned());
+    let (action, protocol, source, account) = match args {
+        [action, protocol, source] => (action, protocol, source, None),
+        [action, protocol, source, account]
+            if action == "mount" && protocol == "cifs" && account_valid(account) =>
+        {
+            (action, protocol, source, Some(account.as_str()))
+        }
+        _ => return Err("Invalid network drive request".to_owned()),
     };
     if unsafe { libc::geteuid() } != 0
         || !source_valid(protocol, source)
@@ -229,8 +293,12 @@ fn operate(args: &[String]) -> Result<(), String> {
     rustix::fs::flock(&lock, rustix::fs::FlockOperation::LockExclusive)
         .map_err(|error| error.to_string())?;
     let types = mount_types(&target)?;
-    let options = options(protocol, uid, gid);
+    let options = options(protocol, uid, gid, account);
     let mut command = Command::new("/usr/bin/timeout");
+    command
+        .env_clear()
+        .env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
+        .stdin(Stdio::null());
     command.args(["--kill-after=5s", "30s"]);
     if action == "unmount" {
         if !expected_mount(&types, protocol) {
@@ -254,28 +322,41 @@ fn operate(args: &[String]) -> Result<(), String> {
         {
             return Err("Mount directory is not empty".to_owned());
         }
-        command
-            .args([
-                "/usr/bin/mount",
-                "--options-source",
-                "disable",
-                "--no-mtab",
-                "-t",
-                protocol,
-                "-o",
-                &options,
-                "--",
-                source,
-            ])
-            .arg(&target);
+        if account.is_some() {
+            let mut password = Vec::new();
+            io::stdin()
+                .take(256)
+                .read_to_end(&mut password)
+                .map_err(|_| "Could not read SMB password")?;
+            command
+                .env("PASSWD_FD", "0")
+                .stdin(password_input(&password)?)
+                .arg("/usr/sbin/mount.cifs")
+                .arg(source)
+                .arg(&target)
+                .args(["-o", &options]);
+        } else {
+            command
+                .args([
+                    "/usr/bin/mount",
+                    "--options-source",
+                    "disable",
+                    "--no-mtab",
+                    "-t",
+                    protocol,
+                    "-o",
+                    &options,
+                    "--",
+                    source,
+                ])
+                .arg(&target);
+        }
     }
-    let result = command
-        .env_clear()
-        .env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|error| error.to_string())?;
+    let result = command.output().map_err(|error| error.to_string())?;
     if !result.status.success() {
+        if account.is_some() {
+            return Err("SMB mount failed. Check the account, password, share address and cifs-utils installation.".to_owned());
+        }
         let message = String::from_utf8_lossy(&result.stderr);
         return Err(if message.trim().is_empty() {
             "The network drive operation timed out or failed".to_owned()
@@ -299,6 +380,25 @@ pub fn run_helper(args: Vec<String>) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn account_options_and_guest_bookmarks() {
+        let old: Drive =
+            serde_json::from_str(r#"{"protocol":"cifs","source":"//nas/share","name":"Public"}"#)
+                .unwrap();
+        assert!(old.username.is_empty());
+        assert!(options("cifs", 1000, 100, None).contains(",guest,username=guest,"));
+        assert!(account_valid(r"WORK\ada"));
+        let opts = options("cifs", 1000, 100, Some(r"WORK\ada"));
+        assert!(opts.contains(",username=ada,domain=WORK,"));
+        assert!(!opts.contains("guest"));
+        for invalid in ["", r"\ada", r"WORK\", r"a\b\c", "ada,uid=0", "ada\n"] {
+            assert!(!account_valid(invalid));
+        }
+        assert!(password_valid(b"a,b=c %"));
+        assert!(!password_valid(b"a\0b"));
+        assert!(!password_valid(&[b'a'; 256]));
+    }
 
     #[test]
     fn accepts_share_addresses_without_options_or_whitespace() {
