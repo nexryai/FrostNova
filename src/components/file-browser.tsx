@@ -1,0 +1,1206 @@
+import {
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+} from "react"
+
+import {
+  IconArrowLeft,
+  IconArrowRight,
+  IconArrowUp,
+  IconClipboard,
+  IconCopy,
+  IconDotsVertical,
+  IconExternalLink,
+  IconEye,
+  IconFilter,
+  IconFolderOpen,
+  IconFolderPlus,
+  IconFolderX,
+  IconLayoutGrid,
+  IconList,
+  IconLoader2,
+  IconPencil,
+  IconRefresh,
+  IconScissors,
+  IconSettings,
+  IconSnowflake,
+  IconTrash,
+  IconX,
+} from "@tabler/icons-react"
+import { type DragDropEvent, getCurrentWebview } from "@tauri-apps/api/webview"
+import { getCurrentWindow } from "@tauri-apps/api/window"
+import { toast } from "sonner"
+
+import { FileIcon, PlaceIcon } from "@/components/file-icon"
+import MediaPage from "@/components/media-page"
+import { NameDialog } from "@/components/name-dialog"
+import PhotoViewer from "@/components/photo-viewer"
+import { SettingsDialog } from "@/components/settings-dialog"
+import { useSettings } from "@/components/settings-provider"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
+import { Button } from "@/components/ui/button"
+import {
+  ContextMenu,
+  ContextMenuCheckboxItem,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuShortcut,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu"
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuShortcut,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty"
+import { Input } from "@/components/ui/input"
+import { ScrollArea } from "@/components/ui/scroll-area"
+import { Separator } from "@/components/ui/separator"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
+import {
+  api,
+  baseName,
+  errorMessage,
+  formatSize,
+  type Entry,
+  type Launch,
+  type Listing,
+  type Place,
+} from "@/lib/api"
+import { cn } from "@/lib/utils"
+
+type History = { items: string[]; position: number }
+type NameRequest = { mode: "new" } | { mode: "rename"; entry: Entry }
+type Drag = { entry: Entry; x: number; y: number; copy: boolean }
+type PendingDrag = { entry: Entry; x: number; y: number; active: boolean }
+
+const DRAG_THRESHOLD = 6
+
+function isEditable(target: EventTarget | null) {
+  return (
+    target instanceof HTMLElement &&
+    (target.isContentEditable ||
+      target.closest("input, textarea, select, [contenteditable='true']") !==
+        null)
+  )
+}
+
+function parentOf(path: string) {
+  const index = path.lastIndexOf("/")
+  return index <= 0 ? "/" : path.slice(0, index)
+}
+
+/** Finds the folder under the pointer that accepts a drop. */
+function dropPathAt(x: number, y: number) {
+  const element = document
+    .elementFromPoint(x, y)
+    ?.closest<HTMLElement>("[data-drop-path]")
+  return element?.dataset.dropPath ?? null
+}
+
+function IconButton({
+  label,
+  onClick,
+  disabled,
+  pressed,
+  children,
+}: {
+  label: string
+  onClick: () => void
+  disabled?: boolean
+  pressed?: boolean
+  children: ReactNode
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label={label}
+            aria-pressed={pressed}
+            disabled={disabled}
+            onClick={onClick}
+            className={cn(pressed && "bg-muted")}
+          />
+        }
+      >
+        {children}
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
+  )
+}
+
+export default function FileBrowser({ launch }: { launch: Launch }) {
+  const { settings, update } = useSettings()
+  const [history, setHistory] = useState<History>({
+    items: [launch.directory],
+    position: 0,
+  })
+  const current = history.items[history.position]
+  const [listing, setListing] = useState<Listing | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [places, setPlaces] = useState<Place[]>([])
+  const [location, setLocation] = useState(launch.directory)
+  const [selected, setSelected] = useState<string | null>(null)
+  const [filterOpen, setFilterOpen] = useState(false)
+  const [filter, setFilter] = useState("")
+  const [clipboard, setClipboard] = useState<{
+    path: string
+    cut: boolean
+  } | null>(null)
+  const [busy, setBusy] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  const [viewer, setViewer] = useState<Entry | null>(null)
+  const [nameRequest, setNameRequest] = useState<NameRequest | null>(null)
+  const [trashTarget, setTrashTarget] = useState<Entry | null>(null)
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [menuEntry, setMenuEntry] = useState<Entry | null>(null)
+  const [drag, setDrag] = useState<Drag | null>(null)
+  const [dropTarget, setDropTarget] = useState<string | null>(null)
+
+  const locationRef = useRef<HTMLInputElement>(null)
+  const filterRef = useRef<HTMLInputElement>(null)
+  const itemsRef = useRef<HTMLDivElement>(null)
+  const pending = useRef<PendingDrag | null>(null)
+  const suppressClick = useRef(false)
+  const currentRef = useRef(current)
+  useEffect(() => {
+    currentRef.current = current
+  }, [current])
+
+  const entries = useMemo(() => listing?.entries ?? [], [listing])
+  const visible = useMemo(() => {
+    const needle = filter.toLowerCase()
+    return needle
+      ? entries.filter((entry) => entry.name.toLowerCase().includes(needle))
+      : entries
+  }, [entries, filter])
+  const selectedEntry = useMemo(
+    () => entries.find((entry) => entry.path === selected) ?? null,
+    [entries, selected]
+  )
+  const photos = useMemo(
+    () => entries.filter((entry) => entry.kind === "photo"),
+    [entries]
+  )
+
+  const show = useCallback(
+    async (path: string, hidden = settings.showHidden) => {
+      const next = await api.listDirectory(path, hidden)
+      setListing(next)
+      setLoadError(null)
+      setLocation(next.path)
+      return next
+    },
+    [settings.showHidden]
+  )
+
+  const reload = useCallback(
+    () =>
+      show(currentRef.current).catch((error) => {
+        setListing(null)
+        setLoadError(errorMessage(error))
+      }),
+    [show]
+  )
+
+  const visit = useCallback(
+    async (path: string) => {
+      try {
+        const next = await show(path)
+        setHistory((history) => {
+          const items = history.items.slice(0, history.position + 1)
+          if (items.at(-1) !== next.path) items.push(next.path)
+          return { items, position: items.length - 1 }
+        })
+        setSelected(null)
+        setFilter("")
+        setViewer(null)
+        setNotice(null)
+        return next
+      } catch (error) {
+        toast.error(errorMessage(error))
+        return null
+      }
+    },
+    [show]
+  )
+
+  const step = async (delta: number) => {
+    const position = history.position + delta
+    if (position < 0 || position >= history.items.length) return
+    try {
+      await show(history.items[position])
+      setHistory({ ...history, position })
+      setSelected(null)
+      setViewer(null)
+    } catch (error) {
+      toast.error(errorMessage(error))
+    }
+  }
+
+  const goParent = () => {
+    if (listing?.parent) void visit(listing.parent)
+  }
+
+  const transfer = async (
+    sources: string[],
+    directory: string,
+    cut: boolean,
+    drop: boolean,
+    clearClipboard = false
+  ) => {
+    if (busy || sources.length === 0) return
+    setBusy(cut ? "Moving…" : "Copying…")
+    try {
+      const failures = await api.transferEntries(sources, directory, cut, drop)
+      if (failures.length > 0) {
+        toast.error(
+          cut ? "Some items were not moved" : "Some items were not copied",
+          {
+            description: failures.join("\n"),
+          }
+        )
+      } else if (clearClipboard) {
+        setClipboard(null)
+        setNotice(null)
+      }
+    } catch (error) {
+      toast.error(errorMessage(error))
+    } finally {
+      setBusy(null)
+      void reload()
+    }
+  }
+
+  const extract = async (entry: Entry) => {
+    if (busy) return
+    setBusy("Extracting…")
+    try {
+      await api.extractArchive(entry.path, currentRef.current)
+    } catch (error) {
+      toast.error("Extraction failed", { description: errorMessage(error) })
+    } finally {
+      setBusy(null)
+      void reload()
+    }
+  }
+
+  const activate = (entry: Entry) => {
+    if (entry.directory) {
+      void visit(entry.path)
+    } else if (entry.kind === "archive") {
+      void extract(entry)
+    } else if (entry.kind) {
+      setSelected(entry.path)
+      setViewer(entry)
+    } else if (/^(image|video|audio)\//.test(entry.mime)) {
+      toast.error("This media format is not supported by the sandboxed decoder")
+    } else {
+      api
+        .openExternal(entry.path)
+        .catch((error) => toast.error(errorMessage(error)))
+    }
+  }
+
+  const openLocation = async () => {
+    try {
+      const resolved = await api.resolveLocation(location, current)
+      if (resolved.directory) {
+        await visit(resolved.path)
+        return
+      }
+      const next = await visit(parentOf(resolved.path))
+      const entry = next?.entries.find((entry) => entry.path === resolved.path)
+      if (entry) activate(entry)
+    } catch (error) {
+      toast.error(errorMessage(error))
+    }
+  }
+
+  const stage = (cut: boolean) => {
+    if (!selectedEntry || busy) return
+    setClipboard({ path: selectedEntry.path, cut })
+    setNotice(`Ready to ${cut ? "move" : "copy"} “${selectedEntry.name}”`)
+  }
+
+  const paste = () => {
+    if (!clipboard) return
+    void transfer(
+      [clipboard.path],
+      current,
+      clipboard.cut,
+      false,
+      clipboard.cut
+    )
+  }
+
+  const toggleHidden = () => update({ showHidden: !settings.showHidden })
+
+  // Reload when hidden files are toggled here or in the settings dialog.
+  const shownHidden = useRef(settings.showHidden)
+  const reloadForHidden = useEffectEvent(() => void reload())
+  useEffect(() => {
+    if (shownHidden.current === settings.showHidden) return
+    shownHidden.current = settings.showHidden
+    reloadForHidden()
+  }, [settings.showHidden])
+
+  const trash = async (entry: Entry) => {
+    try {
+      await api.trashEntry(entry.path)
+    } catch (error) {
+      toast.error(errorMessage(error))
+      return
+    }
+    if (viewer?.path === entry.path) {
+      const index = photos.findIndex((photo) => photo.path === entry.path)
+      const next =
+        viewer.kind === "photo"
+          ? (photos[index + 1] ?? photos[index - 1])
+          : undefined
+      setViewer(next ?? null)
+    }
+    if (clipboard?.path === entry.path) setClipboard(null)
+    void reload()
+  }
+
+  const stepPhoto = (delta: number) => {
+    const index = photos.findIndex((photo) => photo.path === viewer?.path)
+    const next = index < 0 ? undefined : photos[index + delta]
+    if (next) {
+      setViewer(next)
+      setSelected(next.path)
+    }
+  }
+
+  const moveSelection = (key: string) => {
+    if (visible.length === 0) return
+    let columns = 1
+    if (settings.view === "grid" && itemsRef.current) {
+      columns = getComputedStyle(itemsRef.current)
+        .gridTemplateColumns.split(" ")
+        .filter(Boolean).length
+    }
+    const index = visible.findIndex((entry) => entry.path === selected)
+    const delta = {
+      ArrowLeft: -1,
+      ArrowRight: 1,
+      ArrowUp: -columns,
+      ArrowDown: columns,
+      Home: -Infinity,
+      End: Infinity,
+    }[key]
+    if (delta === undefined) return
+    const next =
+      index < 0 ? 0 : Math.max(0, Math.min(visible.length - 1, index + delta))
+    const entry = visible[next]
+    setSelected(entry.path)
+    itemsRef.current
+      ?.querySelector(`[data-index="${next}"]`)
+      ?.scrollIntoView({ block: "nearest" })
+  }
+
+  const cancelDrag = () => {
+    pending.current = null
+    setDrag(null)
+    setDropTarget(null)
+  }
+
+  // Keyboard shortcuts for the whole window.
+  const handleKey = useEffectEvent((event: KeyboardEvent) => {
+    if (nameRequest || trashTarget || settingsOpen) return
+    const key = event.key.length === 1 ? event.key.toLowerCase() : event.key
+    const ctrl = event.ctrlKey && !event.altKey && !event.metaKey
+    const editable = isEditable(event.target)
+
+    if (key === "Escape") {
+      if (pending.current?.active) cancelDrag()
+      else if (viewer) setViewer(null)
+      else if (editable) {
+        setLocation(current)
+        ;(event.target as HTMLElement).blur()
+      } else if (filterOpen || filter) {
+        setFilter("")
+        setFilterOpen(false)
+      } else setSelected(null)
+      return
+    }
+    if (event.altKey && !event.ctrlKey) {
+      if (key === "ArrowLeft") void step(-1)
+      else if (key === "ArrowRight") void step(1)
+      else if (key === "ArrowUp") goParent()
+      else return
+      event.preventDefault()
+      return
+    }
+    if (ctrl && (key === "w" || key === "q")) {
+      event.preventDefault()
+      void getCurrentWindow().close()
+      return
+    }
+    if (viewer) return
+    if (ctrl && key === ",") {
+      event.preventDefault()
+      setSettingsOpen(true)
+    } else if (ctrl && key === "l") {
+      event.preventDefault()
+      locationRef.current?.focus()
+      locationRef.current?.select()
+    } else if (ctrl && key === "f") {
+      event.preventDefault()
+      setFilterOpen(true)
+      requestAnimationFrame(() => filterRef.current?.focus())
+    } else if (ctrl && key === "h") {
+      event.preventDefault()
+      toggleHidden()
+    } else if (key === "F5" || (ctrl && key === "r")) {
+      event.preventDefault()
+      void reload()
+    } else if (editable) {
+      return
+    } else if (ctrl && event.shiftKey && key === "n") {
+      event.preventDefault()
+      setNameRequest({ mode: "new" })
+    } else if (ctrl && key === "c") {
+      stage(false)
+    } else if (ctrl && key === "x") {
+      stage(true)
+    } else if (ctrl && key === "v") {
+      paste()
+    } else if (key === "F2" && selectedEntry) {
+      setNameRequest({ mode: "rename", entry: selectedEntry })
+    } else if (key === "Delete" && selectedEntry) {
+      setTrashTarget(selectedEntry)
+    } else if (key === "Enter" && selectedEntry) {
+      activate(selectedEntry)
+    } else if (key === "Backspace") {
+      goParent()
+    } else if (
+      [
+        "ArrowLeft",
+        "ArrowRight",
+        "ArrowUp",
+        "ArrowDown",
+        "Home",
+        "End",
+      ].includes(key)
+    ) {
+      event.preventDefault()
+      moveSelection(key)
+    }
+  })
+
+  // Moves and copies within the window use pointer events, so they do not
+  // depend on the webview's drag and drop handling.
+  const handlePointerMove = useEffectEvent((event: PointerEvent) => {
+    const start = pending.current
+    if (!start) return
+    if (
+      !start.active &&
+      Math.hypot(event.clientX - start.x, event.clientY - start.y) <
+        DRAG_THRESHOLD
+    ) {
+      return
+    }
+    start.active = true
+    const target = dropPathAt(event.clientX, event.clientY)
+    const source = start.entry.path
+    setDrag({
+      entry: start.entry,
+      x: event.clientX,
+      y: event.clientY,
+      copy: event.ctrlKey,
+    })
+    setDropTarget(
+      target === source || target === parentOf(source) ? null : target
+    )
+  })
+
+  const handlePointerUp = useEffectEvent((event: PointerEvent) => {
+    const start = pending.current
+    pending.current = null
+    if (!start?.active) return
+    suppressClick.current = true
+    const target = dropPathAt(event.clientX, event.clientY)
+    setDrag(null)
+    setDropTarget(null)
+    if (target) void transfer([start.entry.path], target, !event.ctrlKey, true)
+  })
+
+  const handleExternalDrop = useEffectEvent((payload: DragDropEvent) => {
+    if (viewer || nameRequest || trashTarget || settingsOpen) return
+    if (payload.type === "leave") {
+      setDropTarget(null)
+      return
+    }
+    // WebKitGTK reports widget coordinates, which match CSS pixels.
+    const { x, y } = payload.position
+    const target = dropPathAt(x, y)
+    if (payload.type === "drop") {
+      setDropTarget(null)
+      if (target) void transfer(payload.paths, target, false, true)
+    } else {
+      setDropTarget(target)
+    }
+  })
+
+  const openLaunchFile = useEffectEvent((first: Listing) => {
+    const entry = first.entries.find((entry) => entry.path === launch.file)
+    if (entry) activate(entry)
+  })
+
+  useEffect(() => {
+    api
+      .places()
+      .then((places) => setPlaces(places))
+      .catch((error) => toast.error(errorMessage(error)))
+    void reload().then((first) => {
+      if (first) openLaunchFile(first)
+    })
+    // The initial folder loads once. Later loads come from navigation.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => handleKey(event)
+    const onMove = (event: PointerEvent) => handlePointerMove(event)
+    const onUp = (event: PointerEvent) => handlePointerUp(event)
+    window.addEventListener("keydown", onKey)
+    window.addEventListener("pointermove", onMove)
+    window.addEventListener("pointerup", onUp)
+    window.addEventListener("pointercancel", onUp)
+    let unlisten: (() => void) | undefined
+    let disposed = false
+    getCurrentWebview()
+      .onDragDropEvent((event) => handleExternalDrop(event.payload))
+      .then((stop) => {
+        if (disposed) stop()
+        else unlisten = stop
+      })
+      .catch((error) => console.error("File drops are unavailable:", error))
+    return () => {
+      disposed = true
+      unlisten?.()
+      window.removeEventListener("keydown", onKey)
+      window.removeEventListener("pointermove", onMove)
+      window.removeEventListener("pointerup", onUp)
+      window.removeEventListener("pointercancel", onUp)
+    }
+  }, [])
+
+  const startDrag = (event: ReactPointerEvent, entry: Entry) => {
+    suppressClick.current = false
+    if (event.button !== 0 || busy) return
+    pending.current = {
+      entry,
+      x: event.clientX,
+      y: event.clientY,
+      active: false,
+    }
+  }
+
+  const clickEntry = (entry: Entry) => {
+    if (suppressClick.current) {
+      suppressClick.current = false
+      return
+    }
+    setSelected(entry.path)
+  }
+
+  const nameDialog = nameRequest && (
+    <NameDialog
+      title={nameRequest.mode === "new" ? "New Folder" : "Rename"}
+      description={
+        nameRequest.mode === "new"
+          ? `Create a folder in ${baseName(current)}.`
+          : `Enter a new name for “${nameRequest.entry.name}”.`
+      }
+      action={nameRequest.mode === "new" ? "Create" : "Rename"}
+      initial={nameRequest.mode === "new" ? "" : nameRequest.entry.name}
+      onSubmit={async (name) => {
+        if (nameRequest.mode === "new") {
+          await api.createFolder(current, name)
+        } else {
+          await api.renameEntry(nameRequest.entry.path, name)
+        }
+        await reload()
+        setSelected(`${current === "/" ? "" : current}/${name}`)
+      }}
+      onClose={() => setNameRequest(null)}
+    />
+  )
+
+  const trashDialog = (
+    <AlertDialog
+      open={trashTarget !== null}
+      onOpenChange={(open) => !open && setTrashTarget(null)}
+    >
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>
+            Move “{trashTarget?.name}” to Trash?
+          </AlertDialogTitle>
+          <AlertDialogDescription>
+            You can restore it from the Trash later.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel autoFocus>Cancel</AlertDialogCancel>
+          <AlertDialogAction
+            variant="destructive"
+            onClick={() => {
+              const target = trashTarget
+              setTrashTarget(null)
+              if (target) void trash(target)
+            }}
+          >
+            Move to Trash
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  )
+
+  const dialogs = (
+    <>
+      {nameDialog}
+      {trashDialog}
+      {settingsOpen && (
+        <SettingsDialog onClose={() => setSettingsOpen(false)} />
+      )}
+    </>
+  )
+
+  if (viewer?.kind === "photo") {
+    const position = photos.findIndex((photo) => photo.path === viewer.path)
+    return (
+      <>
+        <PhotoViewer
+          entry={viewer}
+          position={Math.max(0, position)}
+          count={photos.length}
+          onClose={() => setViewer(null)}
+          onStep={stepPhoto}
+          onTrash={() => setTrashTarget(viewer)}
+        />
+        {dialogs}
+      </>
+    )
+  }
+
+  if (viewer) {
+    return (
+      <>
+        <MediaPage
+          entry={viewer}
+          onClose={() => setViewer(null)}
+          onTrash={() => setTrashTarget(viewer)}
+        />
+        {dialogs}
+      </>
+    )
+  }
+
+  const itemMenu = (entry: Entry) => (
+    <>
+      <ContextMenuItem onClick={() => activate(entry)}>
+        {entry.directory ? (
+          <IconFolderOpen />
+        ) : entry.kind ? (
+          <IconEye />
+        ) : (
+          <IconExternalLink />
+        )}
+        Open
+      </ContextMenuItem>
+      <ContextMenuSeparator />
+      <ContextMenuItem onClick={() => stage(true)}>
+        <IconScissors />
+        Cut
+        <ContextMenuShortcut>Ctrl+X</ContextMenuShortcut>
+      </ContextMenuItem>
+      <ContextMenuItem onClick={() => stage(false)}>
+        <IconCopy />
+        Copy
+        <ContextMenuShortcut>Ctrl+C</ContextMenuShortcut>
+      </ContextMenuItem>
+      <ContextMenuItem
+        onClick={() => setNameRequest({ mode: "rename", entry })}
+      >
+        <IconPencil />
+        Rename
+        <ContextMenuShortcut>F2</ContextMenuShortcut>
+      </ContextMenuItem>
+      <ContextMenuSeparator />
+      <ContextMenuItem
+        variant="destructive"
+        onClick={() => setTrashTarget(entry)}
+      >
+        <IconTrash />
+        Move to Trash
+        <ContextMenuShortcut>Del</ContextMenuShortcut>
+      </ContextMenuItem>
+    </>
+  )
+
+  const folderMenu = (
+    <>
+      <ContextMenuItem onClick={() => setNameRequest({ mode: "new" })}>
+        <IconFolderPlus />
+        New Folder
+        <ContextMenuShortcut>Ctrl+Shift+N</ContextMenuShortcut>
+      </ContextMenuItem>
+      <ContextMenuItem disabled={!clipboard || busy !== null} onClick={paste}>
+        <IconClipboard />
+        Paste
+        <ContextMenuShortcut>Ctrl+V</ContextMenuShortcut>
+      </ContextMenuItem>
+      <ContextMenuSeparator />
+      <ContextMenuCheckboxItem
+        checked={settings.showHidden}
+        onCheckedChange={toggleHidden}
+      >
+        Show Hidden Files
+        <ContextMenuShortcut>Ctrl+H</ContextMenuShortcut>
+      </ContextMenuCheckboxItem>
+      <ContextMenuItem onClick={() => void reload()}>
+        <IconRefresh />
+        Reload Folder
+        <ContextMenuShortcut>F5</ContextMenuShortcut>
+      </ContextMenuItem>
+    </>
+  )
+
+  const isGrid = settings.view === "grid"
+
+  return (
+    <div className={cn("flex h-full", drag && "cursor-grabbing")}>
+      <aside className="flex w-52 shrink-0 flex-col border-r app-sidebar">
+        <div
+          data-tauri-drag-region
+          className="flex h-12 shrink-0 items-center gap-2 px-4 font-heading font-semibold"
+        >
+          <IconSnowflake className="pointer-events-none size-5 text-sky-500 dark:text-sky-400" />
+          <span className="pointer-events-none">FrostNova</span>
+        </div>
+        <nav className="flex flex-1 flex-col gap-0.5 overflow-y-auto px-2 pb-2">
+          <p className="px-2 pt-2 pb-1 text-xs font-medium text-muted-foreground">
+            Places
+          </p>
+          {places.map((place) => (
+            <Button
+              key={place.path}
+              variant="ghost"
+              data-drop-path={place.path}
+              data-active={current === place.path}
+              className={cn(
+                "justify-start gap-2.5 font-normal data-[active=true]:bg-muted data-[active=true]:font-medium",
+                dropTarget === place.path && "ring-2 ring-primary"
+              )}
+              onClick={() => void visit(place.path)}
+            >
+              <PlaceIcon name={place.icon} />
+              {place.label}
+            </Button>
+          ))}
+        </nav>
+        <div className="p-2">
+          <Button
+            variant="ghost"
+            className="w-full justify-start gap-2.5 font-normal"
+            onClick={() => setSettingsOpen(true)}
+          >
+            <IconSettings />
+            Settings
+          </Button>
+        </div>
+      </aside>
+
+      <main className="flex min-w-0 flex-1 flex-col app-surface">
+        <header
+          data-tauri-drag-region
+          className="flex h-12 shrink-0 items-center gap-1 border-b px-2"
+        >
+          <IconButton
+            label="Back (Alt+Left)"
+            disabled={history.position === 0}
+            onClick={() => void step(-1)}
+          >
+            <IconArrowLeft />
+          </IconButton>
+          <IconButton
+            label="Forward (Alt+Right)"
+            disabled={history.position >= history.items.length - 1}
+            onClick={() => void step(1)}
+          >
+            <IconArrowRight />
+          </IconButton>
+          <IconButton
+            label="Parent folder (Alt+Up)"
+            disabled={!listing?.parent}
+            onClick={goParent}
+          >
+            <IconArrowUp />
+          </IconButton>
+          <form
+            className="mx-1 min-w-0 flex-1"
+            onSubmit={(event) => {
+              event.preventDefault()
+              void openLocation()
+            }}
+          >
+            <Input
+              ref={locationRef}
+              aria-label="Location"
+              placeholder="Enter a folder path"
+              spellCheck={false}
+              value={location}
+              onChange={(event) => setLocation(event.target.value)}
+              className="font-mono text-xs"
+            />
+          </form>
+          <IconButton
+            label="Filter this folder (Ctrl+F)"
+            pressed={filterOpen}
+            onClick={() => {
+              if (filterOpen) setFilter("")
+              setFilterOpen(!filterOpen)
+            }}
+          >
+            <IconFilter />
+          </IconButton>
+          <ToggleGroup
+            size="sm"
+            value={[settings.view]}
+            onValueChange={(value) => {
+              const view = value[0] as "grid" | "list" | undefined
+              if (view) update({ view })
+            }}
+          >
+            <ToggleGroupItem value="grid" aria-label="Grid view">
+              <IconLayoutGrid />
+            </ToggleGroupItem>
+            <ToggleGroupItem value="list" aria-label="List view">
+              <IconList />
+            </ToggleGroupItem>
+          </ToggleGroup>
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={
+                <Button variant="ghost" size="icon" aria-label="File actions" />
+              }
+            >
+              <IconDotsVertical />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-60">
+              <DropdownMenuItem onClick={() => setNameRequest({ mode: "new" })}>
+                <IconFolderPlus />
+                New Folder
+                <DropdownMenuShortcut>Ctrl+Shift+N</DropdownMenuShortcut>
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                disabled={!selectedEntry}
+                onClick={() => stage(false)}
+              >
+                <IconCopy />
+                Copy
+                <DropdownMenuShortcut>Ctrl+C</DropdownMenuShortcut>
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                disabled={!selectedEntry}
+                onClick={() => stage(true)}
+              >
+                <IconScissors />
+                Cut
+                <DropdownMenuShortcut>Ctrl+X</DropdownMenuShortcut>
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                disabled={!clipboard || busy !== null}
+                onClick={paste}
+              >
+                <IconClipboard />
+                Paste
+                <DropdownMenuShortcut>Ctrl+V</DropdownMenuShortcut>
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                disabled={!selectedEntry}
+                onClick={() =>
+                  selectedEntry &&
+                  setNameRequest({ mode: "rename", entry: selectedEntry })
+                }
+              >
+                <IconPencil />
+                Rename Selected
+                <DropdownMenuShortcut>F2</DropdownMenuShortcut>
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                variant="destructive"
+                disabled={!selectedEntry}
+                onClick={() => selectedEntry && setTrashTarget(selectedEntry)}
+              >
+                <IconTrash />
+                Move Selected to Trash
+                <DropdownMenuShortcut>Del</DropdownMenuShortcut>
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuCheckboxItem
+                checked={settings.showHidden}
+                onCheckedChange={toggleHidden}
+              >
+                Show Hidden Files
+                <DropdownMenuShortcut>Ctrl+H</DropdownMenuShortcut>
+              </DropdownMenuCheckboxItem>
+              <DropdownMenuItem onClick={() => void reload()}>
+                <IconRefresh />
+                Reload Folder
+                <DropdownMenuShortcut>F5</DropdownMenuShortcut>
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onClick={() => setSettingsOpen(true)}>
+                <IconSettings />
+                Settings
+                <DropdownMenuShortcut>Ctrl+,</DropdownMenuShortcut>
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </header>
+
+        {filterOpen && (
+          <div className="flex shrink-0 items-center gap-1 border-b px-2 py-1.5">
+            <Input
+              ref={filterRef}
+              autoFocus
+              aria-label="Filter"
+              placeholder="Filter files by name"
+              value={filter}
+              onChange={(event) => setFilter(event.target.value)}
+              className="h-7"
+            />
+            <IconButton
+              label="Close filter"
+              onClick={() => {
+                setFilter("")
+                setFilterOpen(false)
+              }}
+            >
+              <IconX />
+            </IconButton>
+          </div>
+        )}
+
+        <ContextMenu>
+          <ContextMenuTrigger
+            className="min-h-0 flex-1"
+            onContextMenu={(event) => {
+              const element = (
+                event.target as HTMLElement
+              ).closest<HTMLElement>("[data-entry-path]")
+              const entry = element
+                ? (visible.find(
+                    (entry) => entry.path === element.dataset.entryPath
+                  ) ?? null)
+                : null
+              setMenuEntry(entry)
+              setSelected(entry?.path ?? null)
+            }}
+          >
+            <ScrollArea
+              className={cn(
+                "h-full",
+                dropTarget === current &&
+                  "bg-primary/5 ring-2 ring-primary ring-inset"
+              )}
+              data-drop-path={current}
+              onPointerDown={(event) => {
+                if (
+                  !(event.target as HTMLElement).closest("[data-entry-path]")
+                ) {
+                  setSelected(null)
+                }
+              }}
+            >
+              {loadError ? (
+                <Empty className="h-full">
+                  <EmptyHeader>
+                    <EmptyMedia variant="icon">
+                      <IconFolderX />
+                    </EmptyMedia>
+                    <EmptyTitle>This folder cannot be opened</EmptyTitle>
+                    <EmptyDescription>{loadError}</EmptyDescription>
+                  </EmptyHeader>
+                </Empty>
+              ) : visible.length === 0 && listing ? (
+                <Empty className="h-full min-h-64">
+                  <EmptyHeader>
+                    <EmptyMedia variant="icon">
+                      {filter ? <IconFilter /> : <IconFolderOpen />}
+                    </EmptyMedia>
+                    <EmptyTitle>
+                      {filter ? "No matching items" : "This folder is empty"}
+                    </EmptyTitle>
+                    <EmptyDescription>
+                      {filter
+                        ? `Nothing here matches “${filter}”.`
+                        : "Drop files here to copy them into this folder."}
+                    </EmptyDescription>
+                  </EmptyHeader>
+                </Empty>
+              ) : (
+                <div
+                  ref={itemsRef}
+                  className={cn(
+                    "p-2",
+                    isGrid
+                      ? "grid grid-cols-[repeat(auto-fill,minmax(6.5rem,1fr))] gap-1"
+                      : "flex flex-col"
+                  )}
+                >
+                  {!isGrid && (
+                    <div className="grid grid-cols-[minmax(0,1fr)_6rem_10rem] gap-3 px-2 pb-1 text-xs text-muted-foreground">
+                      <span>Name</span>
+                      <span className="text-right">Size</span>
+                      <span>Modified</span>
+                    </div>
+                  )}
+                  {visible.map((entry, index) => {
+                    const isSelected = entry.path === selected
+                    const isTarget =
+                      entry.directory && dropTarget === entry.path
+                    const isCut =
+                      clipboard?.cut && clipboard.path === entry.path
+                    return (
+                      <div
+                        key={entry.path}
+                        data-index={index}
+                        data-entry-path={entry.path}
+                        data-drop-path={
+                          entry.directory ? entry.path : undefined
+                        }
+                        title={entry.name}
+                        onPointerDown={(event) => startDrag(event, entry)}
+                        onClick={() => clickEntry(entry)}
+                        onDoubleClick={() => activate(entry)}
+                        className={cn(
+                          "rounded-lg transition-colors select-none hover:bg-muted/70",
+                          isGrid
+                            ? "flex flex-col items-center gap-1.5 px-1.5 pt-2.5 pb-2 text-center"
+                            : "grid grid-cols-[minmax(0,1fr)_6rem_10rem] items-center gap-3 px-2 py-1.5",
+                          isSelected &&
+                            "bg-primary/10 ring-1 ring-primary/30 hover:bg-primary/15",
+                          isTarget && "bg-primary/15 ring-2 ring-primary",
+                          isCut && "opacity-50",
+                          drag?.entry.path === entry.path && "opacity-40"
+                        )}
+                      >
+                        {isGrid ? (
+                          <>
+                            <FileIcon entry={entry} className="size-12" />
+                            <span className="line-clamp-2 w-full text-xs break-all">
+                              {entry.name}
+                            </span>
+                          </>
+                        ) : (
+                          <>
+                            <span className="flex min-w-0 items-center gap-2.5">
+                              <FileIcon entry={entry} className="size-5" />
+                              <span className="truncate">{entry.name}</span>
+                            </span>
+                            <span className="text-right text-xs text-muted-foreground tabular-nums">
+                              {entry.directory ? "—" : formatSize(entry.size)}
+                            </span>
+                            <span className="truncate text-xs text-muted-foreground tabular-nums">
+                              {entry.modified === null
+                                ? "—"
+                                : new Date(entry.modified).toLocaleString()}
+                            </span>
+                          </>
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </ScrollArea>
+          </ContextMenuTrigger>
+          <ContextMenuContent className="w-56">
+            {menuEntry ? itemMenu(menuEntry) : folderMenu}
+          </ContextMenuContent>
+        </ContextMenu>
+
+        <footer className="flex h-8 shrink-0 items-center gap-2 border-t px-3 text-xs text-muted-foreground">
+          {busy && (
+            <>
+              <IconLoader2 className="size-3.5 animate-spin" />
+              <span>{busy}</span>
+              <Separator orientation="vertical" className="h-3" />
+            </>
+          )}
+          <span className="truncate">
+            {notice ??
+              (listing
+                ? `${filter ? `${visible.length} of ` : ""}${entries.length} items` +
+                  (listing.skipped > 0
+                    ? ` · ${listing.skipped} with unsupported names not shown`
+                    : "")
+                : "")}
+          </span>
+          {selectedEntry && !selectedEntry.directory && (
+            <span className="ml-auto shrink-0 tabular-nums">
+              {selectedEntry.name} · {formatSize(selectedEntry.size)}
+            </span>
+          )}
+        </footer>
+      </main>
+
+      {drag && (
+        <div
+          className="pointer-events-none fixed z-50 flex max-w-72 items-center gap-2 rounded-lg bg-popover px-3 py-2 text-sm text-popover-foreground shadow-lg ring-1 ring-foreground/10"
+          style={{ left: drag.x + 14, top: drag.y + 14 }}
+        >
+          <FileIcon entry={drag.entry} className="size-5" />
+          <span className="truncate">{drag.entry.name}</span>
+          <span className="ml-1 shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
+            {drag.copy ? "Copy" : "Move"}
+          </span>
+        </div>
+      )}
+      {dialogs}
+    </div>
+  )
+}
