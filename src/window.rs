@@ -15,6 +15,12 @@ struct Entry {
     icon: gio::Icon,
 }
 
+struct ActiveDrag {
+    source: gtk::DragSource,
+    path: PathBuf,
+    copy_at_start: bool,
+}
+
 struct Browser {
     window: gtk::ApplicationWindow,
     stack: gtk::Stack,
@@ -38,7 +44,7 @@ struct Browser {
     next_photo: gtk::Button,
     clipboard: RefCell<Option<(PathBuf, bool)>>,
     transferring: Cell<bool>,
-    active_drag: RefCell<Option<gtk::DragSource>>,
+    active_drag: RefCell<Option<ActiveDrag>>,
 }
 
 pub fn open(app: &gtk::Application, requested: Option<&Path>) {
@@ -226,7 +232,11 @@ pub fn open(app: &gtk::Application, requested: Option<&Path>) {
     });
     drag_browser.replace(Rc::downgrade(&browser));
     add_drop_target(&browser.views, &drag_browser, |browser| {
-        Some(browser.current())
+        browser
+            .active_drag
+            .borrow()
+            .is_none()
+            .then(|| browser.current())
     });
     let weak = Rc::downgrade(&browser);
     context_menu(
@@ -361,8 +371,8 @@ pub fn open(app: &gtk::Application, requested: Option<&Path>) {
     });
     bind(app, &browser, "close-preview", &["Escape"], |browser| {
         let source = browser.active_drag.take();
-        if let Some(source) = source {
-            source.drag_cancel();
+        if let Some(drag) = source {
+            drag.source.drag_cancel();
         } else if browser.stack.visible_child_name().as_deref() == Some("preview") {
             browser.close_preview();
         } else {
@@ -767,13 +777,8 @@ fn add_drop_target(
     browser: &DragBrowser,
     destination: impl Fn(&Browser) -> Option<PathBuf> + 'static,
 ) {
-    let target = gtk::DropTarget::new(
-        gdk::FileList::static_type(),
-        gdk::DragAction::COPY | gdk::DragAction::MOVE,
-    );
+    let target = gtk::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY);
     widget.add_css_class("finder-drop-target");
-    target.connect_enter(|target, _, _| drop_action(target));
-    target.connect_motion(|target, _, _| drop_action(target));
     let destination = Rc::new(destination);
     let resolve = destination.clone();
     let owner = browser.clone();
@@ -834,26 +839,28 @@ fn add_drop_target(
         if sources.is_empty() {
             return false;
         }
-        let cut = drop_action(target) == gdk::DragAction::MOVE;
+        // Use COPY on the Wayland wire. This window takes responsibility for
+        // its own moves and only deletes a source after the transfer succeeds.
+        let active = browser.active_drag.borrow();
+        let cut = active.as_ref().is_some_and(|drag| {
+            sources.as_slice() == std::slice::from_ref(&drag.path)
+                && !drag.copy_at_start
+                && !control_held(target, drag.source.drag().as_ref())
+        });
         browser.transfer_items(sources, directory, cut, false)
     });
     widget.add_controller(target);
 }
 
-fn drop_action(target: &gtk::DropTarget) -> gdk::DragAction {
-    let Some(drop) = target.current_drop() else {
-        return gdk::DragAction::empty();
-    };
-    if drop.drag().is_some()
-        && drop.actions().contains(gdk::DragAction::MOVE)
-        && !target
-            .current_event_state()
-            .contains(gdk::ModifierType::CONTROL_MASK)
-    {
-        gdk::DragAction::MOVE
-    } else {
-        drop.actions() & gdk::DragAction::COPY
-    }
+fn control_held(controller: &impl IsA<gtk::EventController>, drag: Option<&gdk::Drag>) -> bool {
+    let state = controller.current_event_state();
+    let keyboard = drag.and_then(|drag| drag.device().seat().keyboard());
+    state.contains(gdk::ModifierType::CONTROL_MASK)
+        || keyboard.is_some_and(|keyboard| {
+            keyboard
+                .modifier_state()
+                .contains(gdk::ModifierType::CONTROL_MASK)
+        })
 }
 
 fn context_menu(
@@ -912,7 +919,7 @@ fn factory(grid: bool, browser: &DragBrowser) -> gtk::SignalListItemFactory {
         row.append(&icon);
         row.append(&name);
         let source = gtk::DragSource::builder()
-            .actions(gdk::DragAction::COPY | gdk::DragAction::MOVE)
+            .actions(gdk::DragAction::COPY)
             .build();
         let weak_item = item.downgrade();
         source.connect_prepare(move |_, _, _| {
@@ -929,9 +936,6 @@ fn factory(grid: bool, browser: &DragBrowser) -> gtk::SignalListItemFactory {
         let weak_item = item.downgrade();
         let owner = browser.clone();
         source.connect_drag_begin(move |source, drag| {
-            if let Some(browser) = owner.borrow().upgrade() {
-                browser.active_drag.replace(Some(source.clone()));
-            }
             let Some(object) = weak_item
                 .upgrade()
                 .and_then(|item| item.item())
@@ -940,6 +944,13 @@ fn factory(grid: bool, browser: &DragBrowser) -> gtk::SignalListItemFactory {
                 return;
             };
             let entry = object.borrow::<Entry>();
+            if let Some(browser) = owner.borrow().upgrade() {
+                browser.active_drag.replace(Some(ActiveDrag {
+                    source: source.clone(),
+                    path: entry.path.clone(),
+                    copy_at_start: control_held(source, Some(drag)),
+                }));
+            }
             let card = gtk::Box::new(gtk::Orientation::Horizontal, 8);
             card.add_css_class("finder-drag-preview");
             let icon = gtk::Image::from_icon_name(if entry.directory {
