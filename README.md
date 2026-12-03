@@ -7,11 +7,17 @@ block its network access.
 
 The file browser has place shortcuts, a location field, history, a folder
 filter, and grid and list views. Open a photo to browse other photos in the
-same folder. Open a video or audio file to play it in the player. Drag an item
+same folder. Open a video to play it in the video player, or an audio file to
+play it in the audio player, which queues the other audio files in the folder.
+Text files open in the built-in editor, which highlights the syntax of common
+languages and formats. Other files open in their default application. Drag an
+item
 onto a folder or a place in the sidebar to move it. Hold Ctrl when you release
 it to copy instead. Dropping an item back into its own folder cancels the
 operation. Files dropped from another application are copied into the folder
-under the pointer. Right-click an item or the empty area for available actions.
+under the pointer. Right-click an item or the empty area for available actions,
+or press the Menu key or Shift+F10. **Open With…** lists the applications that
+handle the item, including FrostNova's own viewer or editor.
 
 Double-click a ZIP, TAR, or compressed TAR archive to extract it into a new
 folder in the current directory. The folder uses the archive name without its
@@ -55,30 +61,26 @@ the GStreamer base, good, and any other plugins your formats require.
 | Ctrl+C / Ctrl+X / Ctrl+V | Copy, cut, or paste one item within the window |
 | Ctrl+Shift+N | New folder |
 | F2 / Delete | Rename or move to Trash after confirmation |
+| Shift+Delete | Delete permanently after confirmation |
+| Menu / Shift+F10 | Open the context menu |
 | Ctrl+H / F5 | Toggle hidden files or reload |
 | Ctrl+, | Settings |
 | Ctrl+W | Close the window |
 | Esc | Close the viewer, clear the filter, or cancel a drag |
 
-In the player, Space plays or pauses, Left and Right seek by five seconds, and
-M mutes. In the photo viewer, Left and Right show the previous or next photo.
+In the players, Space plays or pauses, Left and Right seek by five seconds, and
+M mutes. In the audio player, N and P play the next or previous track. In the
+photo viewer, Left and Right show the previous or next photo. In the editor,
+Ctrl+S saves, Ctrl+F searches, and Alt+Left returns to the files. FrostNova
+asks before it closes an editor or the window with unsaved changes, and before
+it overwrites a file that another program changed.
 
 ## Appearance
 
 FrostNova uses one shadcn/ui design and does not load user stylesheets. Open
-**Settings** to choose a light, dark or system theme and to set the window
-opacity. Below 100%, the window background lets the desktop show through, so a
-compositor can blur it. The Wayland app ID is `me.nexryai.frostnova`.
-
-| Compositor | Blur configuration |
-| --- | --- |
-| SwayFX | `for_window [app_id="me.nexryai.frostnova"] blur enable` |
-| Hyprland | Enable `decoration:blur:enabled`. Transparent windows are blurred. |
-| MangoWM | Set `blur=1` in `config.conf`. |
-
-Transparency needs WebKitGTK's accelerated compositing. If you set
-`WEBKIT_DISABLE_COMPOSITING_MODE=1` to work around a graphics driver problem,
-keep the opacity at 100%.
+**Settings** to choose a light, dark or system theme and an accent color for
+folders, the selection and other highlights. The Wayland app ID is
+`me.nexryai.frostnova`.
 
 The window has no title bar. Drag the header to move it in floating mode.
 
@@ -93,10 +95,13 @@ keep working. FrostNova refuses to start when the kernel cannot enforce
 Landlock ABI 4. Development builds may connect only to the Vite server on
 port 1420.
 
-Files that FrostNova does not preview open in their default application.
-Because new processes inherit Landlock restrictions, a helper forked before
-the restrictions apply runs `xdg-open`. The helper accepts only absolute paths
-of regular files, so it cannot open URLs.
+Files that FrostNova does not open itself start in their default application.
+Because new processes inherit the restrictions, a helper forked before they
+apply starts other applications. For the default application, it runs
+`xdg-open` with an absolute path of a regular file, so it cannot open URLs.
+For **Open With…**, it receives only a desktop entry ID, finds the entry in
+the XDG data directories itself, and builds the command line from its `Exec`
+key. Terminal applications start in the first available terminal emulator.
 
 Photos load through Tauri's asset protocol, which serves only the photos you
 open in the viewer. They support the formats WebKitGTK renders, such as PNG,
