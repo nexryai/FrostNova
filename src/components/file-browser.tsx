@@ -92,19 +92,53 @@ function IconButton({ label, onClick, disabled, pressed, children }: { label: st
 
 type Clipboard = { paths: string[]; cut: boolean } | null;
 type Tab = { id: number; launch: Launch; path: string };
+type EditorClose = { id: number; target: "tab" | "window" };
 
 export default function FileBrowser({ launch }: { launch: Launch }) {
     const [tabs, setTabs] = useState<Tab[]>([{ id: 0, launch, path: launch.directory }]);
     const [active, setActive] = useState(0);
     const nextId = useRef(1);
     const [clipboard, setClipboard] = useState<Clipboard>(null);
+    const dirtyTabs = useRef(new Set<number>());
+    const [editorClose, setEditorClose] = useState<EditorClose | null>(null);
+    const cancelEditorClose = useCallback(() => setEditorClose(null), []);
+    const markDirty = useCallback((id: number, dirty: boolean) => {
+        if (dirty) dirtyTabs.current.add(id);
+        else dirtyTabs.current.delete(id);
+    }, []);
+    useEffect(() => {
+        let disposed = false;
+        let unlisten: (() => void) | undefined;
+        getCurrentWindow()
+            .onCloseRequested((event) => {
+                const id = dirtyTabs.current.values().next().value;
+                if (id === undefined) return;
+                event.preventDefault();
+                setActive(id);
+                setEditorClose({ id, target: "window" });
+            })
+            .then((stop) => {
+                if (disposed) stop();
+                else unlisten = stop;
+            })
+            .catch(console.error);
+        return () => {
+            disposed = true;
+            unlisten?.();
+        };
+    }, []);
     const openTab = (path: string) => {
         const id = nextId.current++;
         setTabs((tabs) => [...tabs, { id, launch: { directory: path, file: null }, path }]);
         setActive(id);
     };
-    const closeTab = (id: number) => {
+    const closeTab = (id: number, confirmed = false) => {
         if (tabs.length === 1) return void getCurrentWindow().close();
+        if (!confirmed && dirtyTabs.current.has(id)) {
+            setActive(id);
+            setEditorClose({ id, target: "tab" });
+            return;
+        }
         const index = tabs.findIndex((tab) => tab.id === id);
         if (id === active) setActive((tabs[index + 1] ?? tabs[index - 1]).id);
         setTabs((tabs) => tabs.filter((tab) => tab.id !== id));
@@ -133,12 +167,34 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
     );
     return tabs.map((tab) => (
         <Activity key={tab.id} mode={tab.id === active ? "visible" : "hidden"}>
-            <BrowserTab tab={tab} navigate={navigate} tabBar={tabBar} openTab={openTab} closeTab={() => closeTab(tab.id)} clipboard={clipboard} setClipboard={setClipboard} />
+            <BrowserTab tab={tab} navigate={navigate} tabBar={tabBar} openTab={openTab} closeTab={(confirmed) => closeTab(tab.id, confirmed)} clipboard={clipboard} setClipboard={setClipboard} editorClose={editorClose?.id === tab.id ? editorClose : null} cancelEditorClose={cancelEditorClose} markDirty={markDirty} />
         </Activity>
     ));
 }
 
-function BrowserTab({ tab, navigate, tabBar, openTab, closeTab, clipboard, setClipboard }: { tab: Tab; navigate: (id: number, path: string) => void; tabBar: ReactNode; openTab: (path: string) => void; closeTab: () => void; clipboard: Clipboard; setClipboard: (value: Clipboard) => void }) {
+function BrowserTab({
+    tab,
+    navigate,
+    tabBar,
+    openTab,
+    closeTab,
+    clipboard,
+    setClipboard,
+    editorClose,
+    cancelEditorClose,
+    markDirty,
+}: {
+    tab: Tab;
+    navigate: (id: number, path: string) => void;
+    tabBar: ReactNode;
+    openTab: (path: string) => void;
+    closeTab: (confirmed?: boolean) => void;
+    clipboard: Clipboard;
+    setClipboard: (value: Clipboard) => void;
+    editorClose: EditorClose | null;
+    cancelEditorClose: () => void;
+    markDirty: (id: number, dirty: boolean) => void;
+}) {
     const { launch } = tab;
     const { settings, update } = useSettings();
     const [history, setHistory] = useState<History>({
@@ -814,27 +870,44 @@ function BrowserTab({ tab, navigate, tabBar, openTab, closeTab, clipboard, setCl
 
     if (editing) {
         return (
-            <>
-                <Suspense
-                    fallback={
-                        <div className="flex h-full items-center justify-center bg-background">
-                            <IconLoader2 className="size-5 animate-spin text-muted-foreground" />
-                        </div>
-                    }
-                >
-                    <TextEditor
-                        key={editing.entry.path}
-                        entry={editing.entry}
-                        file={editing.file}
-                        onClose={() => {
-                            setEditing(null);
-                            void reload();
-                        }}
-                        onOpenWith={() => setOpenWithTarget(editing.entry)}
-                    />
-                </Suspense>
+            <main className="flex h-full min-w-0 flex-col bg-background">
+                {tabBar}
+                <div className="min-h-0 flex-1">
+                    <Suspense
+                        fallback={
+                            <div className="flex h-full items-center justify-center bg-background">
+                                <IconLoader2 className="size-5 animate-spin text-muted-foreground" />
+                            </div>
+                        }
+                    >
+                        <TextEditor
+                            key={editing.entry.path}
+                            entry={editing.entry}
+                            file={editing.file}
+                            onDirtyChange={(dirty) => markDirty(tab.id, dirty)}
+                            closeRequest={editorClose}
+                            onCancelClose={cancelEditorClose}
+                            onCloseTab={() => closeTab()}
+                            onNewTab={() => openTab(current)}
+                            onClose={() => {
+                                setEditing(null);
+                                void reload();
+                            }}
+                            onConfirmClose={(target) => {
+                                cancelEditorClose();
+                                markDirty(tab.id, false);
+                                if (target === "tab") closeTab(true);
+                                else {
+                                    setEditing(null);
+                                    void getCurrentWindow().close();
+                                }
+                            }}
+                            onOpenWith={() => setOpenWithTarget(editing.entry)}
+                        />
+                    </Suspense>
+                </div>
                 {dialogs}
-            </>
+            </main>
         );
     }
 

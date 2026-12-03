@@ -9,9 +9,9 @@ The file browser has place shortcuts, a location field, history, a directory
 filter, and grid and list views. Open a photo to browse other photos in the
 same directory. Open a video to play it in the video player, or an audio file to
 play it in the audio player, which queues the other audio files in the directory.
-Text files open in the built-in editor, which highlights the syntax of common
-languages and formats. Other files open in their default application. Drag an
-item
+Text files open in the built-in editor within the current tab. The editor
+highlights the syntax of common languages and formats and keeps unsaved
+edits when you switch tabs. Other files open in their default application. Drag an item
 onto a directory or a place in the sidebar to move it. Hold Ctrl when you release
 it to copy instead. Dropping an item back into its own directory cancels the
 operation. Files dropped from another application are copied into the directory

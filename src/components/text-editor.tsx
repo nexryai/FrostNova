@@ -11,7 +11,7 @@ import { basicSetup } from "codemirror";
 import { toast } from "sonner";
 
 import { useSettings } from "@/components/settings-provider";
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { Separator } from "@/components/ui/separator";
@@ -171,19 +171,26 @@ const highlightStyle = HighlightStyle.define([
     { tag: t.invalid, color: "var(--destructive)" },
 ]);
 
-type Confirm = "close" | "window" | "overwrite";
+type Confirm = "close" | "overwrite";
 
 interface TextEditorProps {
     entry: Entry;
     file: TextFile;
     onClose: () => void;
     onOpenWith: () => void;
+    onNewTab: () => void;
+    onCloseTab: () => void;
+    onDirtyChange: (dirty: boolean) => void;
+    closeRequest: { target: "tab" | "window" } | null;
+    onCancelClose: () => void;
+    onConfirmClose: (target: "tab" | "window") => void;
 }
 
-export default function TextEditor({ entry, file, onClose, onOpenWith }: TextEditorProps) {
+export default function TextEditor({ entry, file, onClose, onOpenWith, onNewTab, onCloseTab, onDirtyChange, closeRequest, onCancelClose, onConfirmClose }: TextEditorProps) {
     const { resolvedTheme } = useSettings();
     const hostRef = useRef<HTMLDivElement>(null);
     const viewRef = useRef<EditorView | null>(null);
+    const snapshot = useRef<{ state: EditorState; scroll: ReturnType<EditorView["scrollSnapshot"]> } | null>(null);
     const savedRef = useRef<Text | null>(null);
     const modifiedRef = useRef(file.modified);
     const dirtyRef = useRef(false);
@@ -195,12 +202,14 @@ export default function TextEditor({ entry, file, onClose, onOpenWith }: TextEdi
     const [saving, setSaving] = useState(false);
     const [language, setLanguage] = useState("Plain Text");
     const [cursor, setCursor] = useState({ line: 1, column: 1, selected: 0 });
-    const [confirm, setConfirm] = useState<Confirm | null>(null);
+    const [localConfirm, setConfirm] = useState<Confirm | null>(null);
+    const confirm = localConfirm ?? closeRequest?.target ?? null;
     const crlf = file.content.includes("\r\n");
 
     const markDirty = (value: boolean) => {
         dirtyRef.current = value;
         setDirty(value);
+        onDirtyChange(value);
     };
 
     const save = async (force = false) => {
@@ -211,8 +220,10 @@ export default function TextEditor({ entry, file, onClose, onOpenWith }: TextEdi
         try {
             modifiedRef.current = await api.writeText(entry.path, view.state.sliceDoc(), force ? null : modifiedRef.current);
             savedRef.current = doc;
-            markDirty(!view.state.doc.eq(doc));
-            return true;
+            const current = viewRef.current?.state ?? snapshot.current?.state ?? view.state;
+            const stillDirty = !current.doc.eq(doc);
+            markDirty(stillDirty);
+            return !stillDirty;
         } catch (error) {
             if (error === "changed") setConfirm("overwrite");
             else
@@ -244,7 +255,9 @@ export default function TextEditor({ entry, file, onClose, onOpenWith }: TextEdi
             const ctrl = event.ctrlKey && !event.altKey && !event.metaKey;
             let action: (() => void) | null = null;
             if (ctrl && key === "s") action = () => void saveRef.current();
-            else if (ctrl && (key === "w" || key === "q")) action = () => void getCurrentWindow().close();
+            else if (ctrl && key === "w") action = onCloseTab;
+            else if (ctrl && key === "t") action = onNewTab;
+            else if (ctrl && key === "q") action = () => void getCurrentWindow().close();
             else if (event.altKey && !event.ctrlKey && key === "ArrowLeft") action = () => requestCloseRef.current();
             if (!action) return;
             event.preventDefault();
@@ -253,7 +266,7 @@ export default function TextEditor({ entry, file, onClose, onOpenWith }: TextEdi
         };
         window.addEventListener("keydown", handleKey, true);
         return () => window.removeEventListener("keydown", handleKey, true);
-    }, [confirmOpen]);
+    }, [confirmOpen, onCloseTab, onNewTab]);
 
     // biome-ignore lint/correctness/useExhaustiveDependencies: The editor is initialized once per file; FileBrowser remounts it when the path changes.
     useEffect(() => {
@@ -270,29 +283,34 @@ export default function TextEditor({ entry, file, onClose, onOpenWith }: TextEdi
         };
         const view = new EditorView({
             parent: host,
-            state: EditorState.create({
-                doc: file.content,
-                extensions: [
-                    basicSetup,
-                    editorTheme,
-                    syntaxHighlighting(highlightStyle),
-                    themeCompartment.current.of(EditorView.darkTheme.of(false)),
-                    languageCompartment.current.of([]),
-                    EditorState.readOnly.of(file.readOnly),
-                    EditorState.lineSeparator.of(crlf ? "\r\n" : "\n"),
-                    EditorView.updateListener.of((update) => {
-                        if (update.docChanged && savedRef.current) {
-                            markDirty(!update.state.doc.eq(savedRef.current));
-                        }
-                        if (update.docChanged || update.selectionSet) {
-                            updateCursor(update.state);
-                        }
-                    }),
-                ],
-            }),
+            state:
+                snapshot.current?.state ??
+                EditorState.create({
+                    doc: file.content,
+                    extensions: [
+                        basicSetup,
+                        editorTheme,
+                        syntaxHighlighting(highlightStyle),
+                        themeCompartment.current.of(EditorView.darkTheme.of(false)),
+                        languageCompartment.current.of([]),
+                        EditorState.readOnly.of(file.readOnly),
+                        EditorState.lineSeparator.of(crlf ? "\r\n" : "\n"),
+                        EditorView.updateListener.of((update) => {
+                            if (update.docChanged && savedRef.current) {
+                                markDirty(!update.state.doc.eq(savedRef.current));
+                            }
+                            if (update.docChanged || update.selectionSet) {
+                                updateCursor(update.state);
+                            }
+                        }),
+                    ],
+                }),
         });
-        savedRef.current = view.state.doc;
+        savedRef.current ??= view.state.doc;
         viewRef.current = view;
+        if (snapshot.current) {
+            view.dispatch({ effects: snapshot.current.scroll });
+        }
         view.focus();
 
         let cancelled = false;
@@ -311,6 +329,8 @@ export default function TextEditor({ entry, file, onClose, onOpenWith }: TextEdi
         }
         return () => {
             cancelled = true;
+            // Activity disconnects the view while another tab is visible.
+            snapshot.current = { state: view.state, scroll: view.scrollSnapshot() };
             view.destroy();
             viewRef.current = null;
         };
@@ -322,36 +342,11 @@ export default function TextEditor({ entry, file, onClose, onOpenWith }: TextEdi
         });
     }, [resolvedTheme]);
 
-    // Ask before the window closes with unsaved changes.
-    useEffect(() => {
-        let unlisten: (() => void) | undefined;
-        let disposed = false;
-        getCurrentWindow()
-            .onCloseRequested((event) => {
-                if (dirtyRef.current) {
-                    event.preventDefault();
-                    setConfirm("window");
-                }
-            })
-            .then((stop) => {
-                if (disposed) stop();
-                else unlisten = stop;
-            })
-            .catch((error) => console.error(error));
-        return () => {
-            disposed = true;
-            unlisten?.();
-        };
-    }, []);
-
-    const leave = (target: Confirm) => {
+    const leave = (target: "tab" | "window" | "close") => {
         setConfirm(null);
-        if (target === "window") {
-            dirtyRef.current = false;
-            void getCurrentWindow().destroy();
-        } else {
-            onClose();
-        }
+        markDirty(false);
+        if (target === "close") onClose();
+        else onConfirmClose(target);
     };
 
     return (
@@ -398,7 +393,14 @@ export default function TextEditor({ entry, file, onClose, onOpenWith }: TextEdi
                 <span>{crlf ? "CRLF" : "LF"}</span>
             </footer>
 
-            <AlertDialog open={confirm !== null} onOpenChange={(open) => !open && setConfirm(null)}>
+            <AlertDialog
+                open={confirm !== null}
+                onOpenChange={(open) => {
+                    if (open) return;
+                    setConfirm(null);
+                    onCancelClose();
+                }}
+            >
                 <AlertDialogContent>
                     {confirm === "overwrite" ? (
                         <>
@@ -408,15 +410,17 @@ export default function TextEditor({ entry, file, onClose, onOpenWith }: TextEdi
                             </AlertDialogHeader>
                             <AlertDialogFooter>
                                 <AlertDialogCancel>Cancel</AlertDialogCancel>
-                                <AlertDialogAction
+                                <Button
                                     variant="destructive"
-                                    onClick={() => {
+                                    disabled={saving}
+                                    onClick={async () => {
+                                        if (!(await save(true))) return;
                                         setConfirm(null);
-                                        void save(true);
+                                        if (closeRequest) leave(closeRequest.target);
                                     }}
                                 >
                                     Overwrite
-                                </AlertDialogAction>
+                                </Button>
                             </AlertDialogFooter>
                         </>
                     ) : (
@@ -430,15 +434,15 @@ export default function TextEditor({ entry, file, onClose, onOpenWith }: TextEdi
                                 <Button variant="destructive" onClick={() => confirm && leave(confirm)}>
                                     Don’t Save
                                 </Button>
-                                <AlertDialogAction
-                                    disabled={file.readOnly}
+                                <Button
+                                    disabled={file.readOnly || saving}
                                     onClick={async () => {
                                         const target = confirm;
                                         if (target && (await save())) leave(target);
                                     }}
                                 >
                                     Save
-                                </AlertDialogAction>
+                                </Button>
                             </AlertDialogFooter>
                         </>
                     )}
