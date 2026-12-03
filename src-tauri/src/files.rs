@@ -145,8 +145,29 @@ pub struct Listing {
     parent: Option<String>,
     entries: Vec<Entry>,
     downloads: bool,
+    disk: Option<DiskUsage>,
     /// Items whose names cannot be represented in the interface.
     skipped: usize,
+}
+
+#[derive(Serialize)]
+struct DiskUsage {
+    total: u64,
+    used: u64,
+}
+
+fn disk_usage(directory: &Path) -> Option<DiskUsage> {
+    let stats = rustix::fs::statvfs(directory).ok()?;
+    let total = stats.f_blocks.checked_mul(stats.f_frsize)?;
+    if total == 0 {
+        return None;
+    }
+    // Free blocks include any reserved blocks; those are not used space.
+    let used = stats
+        .f_blocks
+        .saturating_sub(stats.f_bfree)
+        .checked_mul(stats.f_frsize)?;
+    Some(DiskUsage { total, used })
 }
 
 fn timestamp(time: std::io::Result<std::time::SystemTime>) -> Option<u64> {
@@ -254,6 +275,7 @@ pub async fn list_directory(path: String, hidden: bool) -> Result<Listing, Strin
             path,
             entries,
             downloads,
+            disk: disk_usage(&directory),
             skipped,
         })
     })

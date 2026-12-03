@@ -1334,25 +1334,11 @@ function BrowserTab({
                 </ContextMenuTrigger>
                 <ContextMenuContent className="w-64">{menuEntry ? itemMenu(menuEntry) : folderMenu}</ContextMenuContent>
             </ContextMenu>
-
-            <footer className="flex h-8 shrink-0 items-center gap-2 border-t px-3 text-xs text-muted-foreground">
-                {busy && (
-                    <>
-                        <IconLoader2 className="size-3.5 animate-spin" />
-                        <span>{busy}</span>
-                        <Separator orientation="vertical" className="h-3" />
-                    </>
-                )}
-                <span className="truncate">{notice ?? (listing ? `${filter ? `${visible.length} of ` : ""}${entries.length} items${listing.skipped > 0 ? ` · ${listing.skipped} with unsupported names not shown` : ""}` : "")}</span>
-                {selectedEntries.length > 1 && <span className="ml-auto">{selectedEntries.length} selected</span>}
-                {selectedEntry && !selectedEntry.directory && (
-                    <span className="ml-auto shrink-0 tabular-nums">
-                        {selectedEntry.name} · {formatSize(selectedEntry.size)}
-                    </span>
-                )}
-            </footer>
         </>
     );
+
+    const disk = listing?.disk;
+    const diskStatus = disk ? `${formatSize(disk.used)} / ${formatSize(disk.total)} (${(100 * (disk.used / disk.total)).toFixed(1)}%)` : "Unavailable";
 
     return (
         <div className={cn("flex h-full", drag && "cursor-grabbing")}>
@@ -1360,6 +1346,29 @@ function BrowserTab({
             <main className="flex min-w-0 flex-1 flex-col bg-background">
                 {tabBar}
                 {documentView || browser}
+                <footer className="flex h-8 shrink-0 items-center gap-2 border-t px-3 text-xs text-muted-foreground">
+                    {!documentView && (
+                        <>
+                            {busy && (
+                                <>
+                                    <IconLoader2 className="size-3.5 shrink-0 animate-spin" />
+                                    <span className="truncate">{busy}</span>
+                                    <Separator orientation="vertical" className="h-3" />
+                                </>
+                            )}
+                            <span className="truncate">{notice ?? (listing ? `${filter ? `${visible.length} of ` : ""}${entries.length} items${listing.skipped > 0 ? ` · ${listing.skipped} with unsupported names not shown` : ""}` : "")}</span>
+                            {selectedEntries.length > 1 && <span className="shrink-0">{selectedEntries.length} selected</span>}
+                            {selectedEntry && !selectedEntry.directory && (
+                                <span className="truncate tabular-nums">
+                                    {selectedEntry.name} · {formatSize(selectedEntry.size)}
+                                </span>
+                            )}
+                        </>
+                    )}
+                    <span className="ml-auto shrink-0 whitespace-nowrap tabular-nums" title="Disk space: used / total (usage)">
+                        Disk: {diskStatus}
+                    </span>
+                </footer>
             </main>
             {rectangle && <div className="pointer-events-none fixed z-40 border border-brand bg-brand/15" style={{ left: rectangle.x, top: rectangle.y, width: rectangle.width, height: rectangle.height }} />}
             {drag && (

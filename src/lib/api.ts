@@ -16,6 +16,7 @@ export interface Entry {
 }
 
 export interface Listing {
+    disk: { total: number; used: number } | null;
     path: string;
     parent: string | null;
     entries: Entry[];
