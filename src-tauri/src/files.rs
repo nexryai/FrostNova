@@ -91,7 +91,11 @@ pub fn places() -> Vec<Place> {
     places.extend([
         ("Desktop", "desktop", dirs::desktop_dir()),
         ("Documents", "documents", dirs::document_dir()),
-        ("Downloads", "downloads", dirs::download_dir()),
+        (
+            "Downloads",
+            "downloads",
+            dirs::download_dir().or_else(|| Some(home.join("Downloads"))),
+        ),
         ("Pictures", "pictures", dirs::picture_dir()),
         ("Music", "music", dirs::audio_dir()),
         ("Videos", "videos", dirs::video_dir()),
@@ -234,8 +238,12 @@ pub async fn list_directory(path: String, hidden: bool) -> Result<Listing, Strin
             })
             .collect();
         entries.sort_by(|a, b| {
-            b.directory
-                .cmp(&a.directory)
+            let order = if downloads {
+                b.added.cmp(&a.added)
+            } else {
+                b.directory.cmp(&a.directory)
+            };
+            order
                 .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
                 .then_with(|| a.name.cmp(&b.name))
         });

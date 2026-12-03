@@ -13,14 +13,13 @@ export function downloadGroups(entries: Entry[], now = new Date()) {
         ["Last month", new Date(today.getFullYear(), today.getMonth() - 1, 1).getTime()],
         ["Older", -Infinity],
     ] as const;
-    const sorted = [...entries].sort((a, b) => (b.added ?? -1) - (a.added ?? -1));
     const headings = new Map<number, string>();
     let previous: string | undefined;
-    for (const [index, entry] of sorted.entries()) {
+    for (const [index, entry] of entries.entries()) {
         const added = entry.added;
         const label = added === null ? "Unknown date" : sections.find(([, start]) => added >= start)?.[0];
         if (label !== undefined && label !== previous) headings.set(index, label);
         previous = label;
     }
-    return { entries: sorted, headings };
+    return headings;
 }

@@ -195,7 +195,7 @@ function BrowserTab({ tab, navigate, tabBar, openTab, closeTab, clipboard, setCl
     }, [entries, filter]);
     const showDownloadGroups = listing?.downloads ?? false;
     const groups = useMemo(() => (showDownloadGroups ? downloadGroups(filtered) : null), [filtered, showDownloadGroups]);
-    const visible = groups?.entries ?? filtered;
+    const visible = filtered;
     const selectedEntries = visible.filter((entry) => selection.has(entry.path));
     const selectedEntry = selectedEntries.length === 1 ? selectedEntries[0] : null;
     const selectItem = (path: string, ctrl: boolean, shift: boolean) => {
@@ -1193,7 +1193,7 @@ function BrowserTab({ tab, navigate, tabBar, openTab, closeTab, clipboard, setCl
                                         const isSelected = selection.has(entry.path);
                                         const isTarget = entry.directory && dropTarget === entry.path;
                                         const isCut = clipboard?.cut && clipboard.paths.includes(entry.path);
-                                        const heading = groups?.headings.get(index);
+                                        const heading = groups?.get(index);
                                         const date = groups ? entry.added : entry.modified;
                                         return (
                                             <Fragment key={entry.path}>

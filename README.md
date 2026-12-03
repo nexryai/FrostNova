@@ -127,8 +127,9 @@ detection, and `ffprobe` adds media duration, container, codecs, and stream
 details. On Fedora, install `file` and `ffmpeg-free` for this metadata.
 
 XDG user directories have dedicated icons. The configured Downloads directory
-groups items into sections such as Today, Yesterday, and Last week in both
-views. Date Added uses the filesystem creation time, or the modification
+lists files and directories together, newest added first, with sections such
+as Today, Yesterday, and Last week in both views. Date Added uses the
+filesystem creation time, or the modification
 time if creation time is unavailable.
 
 ## Network restrictions
