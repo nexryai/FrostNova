@@ -68,6 +68,13 @@ fn native_code(name: &str, source: &str, packages: &[&str]) {
         build.flag(flag);
     }
     build.file(source).compile(name);
+    // Link the libraries used by the static archive again after it. Fedora's
+    // linker drops earlier libraries that appear unused under --as-needed.
+    match name {
+        "frostnova_surface" => println!("cargo:rustc-link-arg=-lepoxy"),
+        "frostnova_polkit" => println!("cargo:rustc-link-arg=-lpolkit-agent-1"),
+        _ => {}
+    }
 }
 
 /// Debian's multiarch include directory, such as `/usr/include/x86_64-linux-gnu`.

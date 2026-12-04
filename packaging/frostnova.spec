@@ -19,13 +19,14 @@ BuildRequires:  llvm
 BuildRequires:  gcc-c++
 BuildRequires:  pkgconf-pkg-config
 BuildRequires:  gtk3-devel
-BuildRequires:  webkitgtk6.0-devel
+BuildRequires:  webkit2gtk4.1-devel
 BuildRequires:  polkit-devel
-BuildRequires:  mpv-libs-devel
+BuildRequires:  mpv-devel
 BuildRequires:  libepoxy-devel
 BuildRequires:  desktop-file-utils
 
 Requires:       polkit
+Requires:       hicolor-icon-theme
 Recommends:     ffmpeg-free
 
 %description
@@ -40,37 +41,44 @@ drives, so a separate desktop Polkit agent is not required.
 %autosetup -p1
 
 %build
+# Fedora's RPM flags contain GCC-only -specs= options that clang rejects.
+# The Cargo configuration supplies the hardened clang flags instead.
+unset CFLAGS CXXFLAGS CPPFLAGS LDFLAGS RUSTFLAGS
+export CC=clang
+export CXX=clang++
+export AR=llvm-ar
 export CARGO_HOME="$PWD/.cargo-home"
 export XDG_CACHE_HOME="$PWD/.cache"
 export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
-corepack enable
-if ! command -v corepack >/dev/null; then
-    # Fedora ships pnpm with npm rather than Corepack. Pin the same pnpm
-    # release as the local toolchain so its lockfile remains authoritative.
-    npm install --global --no-audit --no-fund pnpm@10.28.1
-fi
-pnpm install --frozen-lockfile
-pnpm check
-pnpm typecheck
-pnpm build
+# Fedora's Node.js does not include Corepack, and the mockbuild user cannot
+# install packages globally. npx fetches the pinned pnpm into its own cache.
+npx --yes pnpm@10.28.1 install --frozen-lockfile
+npx --yes pnpm@10.28.1 check
+npx --yes pnpm@10.28.1 typecheck
+npx --yes pnpm@10.28.1 build
 cargo build --release --locked -p frostnova --features custom-protocol
 cp assets/me.nexryai.frostnova.desktop .
 sed -i 's|^Exec=.*|Exec=frostnova %f|' me.nexryai.frostnova.desktop
 desktop-file-validate me.nexryai.frostnova.desktop
 
+%check
+# Fedora's RPM flags contain GCC-only -specs= options that clang rejects.
+# The Cargo configuration supplies the hardened clang flags instead.
+unset CFLAGS CXXFLAGS CPPFLAGS LDFLAGS RUSTFLAGS
+export CC=clang
+export CXX=clang++
+export AR=llvm-ar
+export CARGO_HOME="$PWD/.cargo-home"
+cargo test --locked --workspace
+
 %install
 install -Dm755 target/release/frostnova %{buildroot}%{_bindir}/frostnova
 install -Dm644 me.nexryai.frostnova.desktop %{buildroot}%{_datadir}/applications/me.nexryai.frostnova.desktop
 install -Dm644 assets/frostnova.svg %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/me.nexryai.frostnova.svg
-install -Dm644 LICENSE %{buildroot}%{_licensedir}/frostnova/LICENSE
-install -Dm644 README.md %{buildroot}%{_docdir}/frostnova/README.md
-
-%check
-cargo test --locked --workspace
 
 %files
-%license %{_licensedir}/frostnova/LICENSE
-%doc %{_docdir}/frostnova/README.md
+%license LICENSE
+%doc README.md
 %{_bindir}/frostnova
 %{_datadir}/applications/me.nexryai.frostnova.desktop
 %{_datadir}/icons/hicolor/scalable/apps/me.nexryai.frostnova.svg
