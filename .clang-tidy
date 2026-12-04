@@ -1,0 +1,24 @@
+Checks:
+  - '-*'
+  - 'bugprone-*'
+  - 'performance-*'
+  - 'modernize-*'
+  - 'readability-*'
+  - 'cppcoreguidelines-*'
+  - '-cppcoreguidelines-pro-type-reinterpret-cast'
+  - 'cert-*'
+  - 'clang-analyzer-security.*'
+
+WarningsAsErrors: ''
+
+HeaderFilterRegex: '.*'
+
+CheckOptions:
+  readability-identifier-naming.VariableCase: lower_case
+  readability-identifier-naming.FunctionCase: lower_case
+  readability-identifier-naming.ClassCase: CamelCase
+  readability-identifier-naming.StructCase: CamelCase
+
+  modernize-use-nullptr.NullMacros: 'NULL'
+
+  readability-function-cognitive-complexity.Threshold: 128

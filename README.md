@@ -222,3 +222,21 @@ docker buildx build --target toolchain --load -t frostnova-toolchain .
 docker run --rm -v "$PWD":/app -w /app frostnova-toolchain \
   sh -c 'mkdir -p dist && touch dist/index.html && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace'
 ```
+
+The video surface is C++20 in `src-tauri/native/`, which exposes a C ABI to
+`src-tauri/src/player.rs`. `.cargo/config.toml` builds all C and C++ code,
+including that of `-sys` crates, with clang, archives it with `llvm-ar`, and
+links the executable with clang and lld. C and C++ objects are compiled with
+stack protectors, stack clash protection, control-flow protection (CET on
+x86_64, PAC/BTI on aarch64), `_FORTIFY_SOURCE=3`, zero-initialized automatic
+variables, and libstdc++ assertions. The executable is linked with full RELRO,
+immediate binding, a non-executable stack, and separated code. The surface also
+builds with `-Werror`, without exceptions or RTTI. The Docker build checks it
+with `.clang-format` and `.clang-tidy` (clang 19 on Debian trixie, because the
+list form of `Checks` needs clang-tidy 17 or later):
+
+```sh
+docker buildx build --target native-lint --load -t frostnova-native-lint .
+docker run --rm -v "$PWD":/app -w /app frostnova-native-lint \
+  sh -c 'clang-format-19 -i src-tauri/native/include/frostnova/player/*.hpp src-tauri/native/player/*.cpp'
+```

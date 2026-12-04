@@ -1,0 +1,36 @@
+# Build C and C++ code, including -sys crates, with clang and link with clang
+# and lld. The compile flags harden every C and C++ object; `src-tauri/build.rs`
+# adds stricter warnings for FrostNova's own native code.
+
+[env]
+CC = "clang"
+CXX = "clang++"
+AR = "llvm-ar"
+
+# cc-rs reads target-specific flags before the generic ones.
+CFLAGS_x86_64_unknown_linux_gnu = "-fPIC -fstack-protector-strong -fstack-clash-protection -fcf-protection=full -D_FORTIFY_SOURCE=3 -ftrivial-auto-var-init=zero -fno-strict-overflow -fno-strict-aliasing -fno-delete-null-pointer-checks -Wformat -Werror=format-security"
+CXXFLAGS_x86_64_unknown_linux_gnu = "-fPIC -fstack-protector-strong -fstack-clash-protection -fcf-protection=full -D_FORTIFY_SOURCE=3 -D_GLIBCXX_ASSERTIONS -ftrivial-auto-var-init=zero -fno-strict-overflow -fno-strict-aliasing -fno-delete-null-pointer-checks -Wformat -Werror=format-security"
+CFLAGS_aarch64_unknown_linux_gnu = "-fPIC -fstack-protector-strong -fstack-clash-protection -mbranch-protection=standard -D_FORTIFY_SOURCE=3 -ftrivial-auto-var-init=zero -fno-strict-overflow -fno-strict-aliasing -fno-delete-null-pointer-checks -Wformat -Werror=format-security"
+CXXFLAGS_aarch64_unknown_linux_gnu = "-fPIC -fstack-protector-strong -fstack-clash-protection -mbranch-protection=standard -D_FORTIFY_SOURCE=3 -D_GLIBCXX_ASSERTIONS -ftrivial-auto-var-init=zero -fno-strict-overflow -fno-strict-aliasing -fno-delete-null-pointer-checks -Wformat -Werror=format-security"
+
+# Full RELRO with immediate binding, a non-executable stack, code separated
+# from read-only data, and no unneeded shared libraries.
+[target.x86_64-unknown-linux-gnu]
+linker = "clang"
+rustflags = [
+    "-C", "link-arg=-fuse-ld=lld",
+    "-C", "link-arg=-Wl,-z,relro,-z,now",
+    "-C", "link-arg=-Wl,-z,noexecstack",
+    "-C", "link-arg=-Wl,-z,separate-code",
+    "-C", "link-arg=-Wl,--as-needed",
+]
+
+[target.aarch64-unknown-linux-gnu]
+linker = "clang"
+rustflags = [
+    "-C", "link-arg=-fuse-ld=lld",
+    "-C", "link-arg=-Wl,-z,relro,-z,now",
+    "-C", "link-arg=-Wl,-z,noexecstack",
+    "-C", "link-arg=-Wl,-z,separate-code",
+    "-C", "link-arg=-Wl,--as-needed",
+]

@@ -1,4 +1,6 @@
-//! Media playback through libmpv, drawn under the webview by `mpv_surface.c`.
+//! Media playback through libmpv, drawn under the webview by the C++ surface in
+//! `native/player/surface.cpp`, whose C ABI `native/include/frostnova/player/surface.hpp`
+//! declares.
 //!
 //! Only local media paths and typed playback controls cross the IPC boundary.
 //! The GTK thread renders, so it must never call the blocking mpv client API:
@@ -19,21 +21,43 @@ use std::{
 };
 
 type Ptr = *mut c_void;
+
+/// `FnMargins`: the video box as fractions of the window.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Margins {
+    left: f64,
+    top: f64,
+    right: f64,
+    bottom: f64,
+}
+
+/// `FnVideoSize`.
+#[repr(C)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct VideoSize {
+    width: i64,
+    height: i64,
+}
+
+/// `FnEvents`: what a handle reported since it opened.
+#[repr(C)]
+#[derive(Default)]
+struct Events {
+    loaded: c_int,
+    error: c_int,
+    size: VideoSize,
+}
+
 unsafe extern "C" {
     fn fn_player_attach(view: Ptr);
     fn fn_player_dispatch(run: extern "C" fn(Ptr), data: Ptr);
     fn fn_player_open(view: Ptr, path: *const c_char, video: c_int, error: *mut c_int) -> Ptr;
     fn fn_player_detach(view: Ptr);
-    fn fn_player_viewport(view: Ptr, left: f64, top: f64, right: f64, bottom: f64);
-    fn fn_player_video_size(view: Ptr, width: i64, height: i64);
+    fn fn_player_viewport(view: Ptr, margins: Margins);
+    fn fn_player_video_size(view: Ptr, size: VideoSize);
     fn fn_player_compact(view: Ptr, enable: c_int);
-    fn fn_player_drain(
-        mpv: Ptr,
-        loaded: *mut c_int,
-        error: *mut c_int,
-        width: *mut i64,
-        height: *mut i64,
-    );
+    fn fn_player_drain(mpv: Ptr, events: *mut Events);
     fn mpv_get_property_string(handle: Ptr, name: *const c_char) -> *mut c_char;
     fn mpv_set_property_string(handle: Ptr, name: *const c_char, value: *const c_char) -> c_int;
     fn mpv_command(handle: Ptr, args: *const *const c_char) -> c_int;
@@ -49,14 +73,6 @@ pub fn attach(webview: tauri::webview::PlatformWebview) {
     let view: Ptr = webview.inner().as_ptr().cast();
     unsafe { fn_player_attach(view) };
     VIEW.store(view, Ordering::Release);
-}
-
-#[derive(Default)]
-struct Events {
-    loaded: c_int,
-    error: c_int,
-    width: i64,
-    height: i64,
 }
 
 /// An mpv handle, destroyed when the last user drops it.
@@ -269,18 +285,11 @@ pub async fn player_status(id: i32, metadata: bool) -> Result<Status, String> {
     let (status, size) = on_worker(session(id)?, move |session| {
         let mpv = session.mpv;
         let mut events = session.events.lock().unwrap();
-        let size = (events.width, events.height);
-        let Events {
-            loaded,
-            error,
-            width,
-            height,
-        } = &mut *events;
-        unsafe { fn_player_drain(mpv, loaded, error, width, height) };
+        let size = events.size;
+        unsafe { fn_player_drain(mpv, &mut *events) };
         checked(events.error)?;
         let loaded = events.loaded != 0;
-        let resized =
-            (size != (events.width, events.height)).then_some((events.width, events.height));
+        let resized = (size != events.size).then_some(events.size);
         drop(events);
         let status = Status {
             time: number(mpv, "time-pos"),
@@ -296,9 +305,9 @@ pub async fn player_status(id: i32, metadata: bool) -> Result<Status, String> {
         Ok((status, resized))
     })
     .await?;
-    if let Some((width, height)) = size {
+    if let Some(size) = size {
         on_ui(move |view| {
-            unsafe { fn_player_video_size(view, width, height) };
+            unsafe { fn_player_video_size(view, size) };
             Ok(())
         })
         .await?;
@@ -342,8 +351,14 @@ pub async fn player_control(id: i32, control: Control) -> Result<(), String> {
         }
         Control::Viewport(margins) if valid_viewport(margins) => {
             on_ui(move |view| {
-                let [l, t, r, b] = margins;
-                unsafe { fn_player_viewport(view, l, t, r, b) };
+                let [left, top, right, bottom] = margins;
+                let margins = Margins {
+                    left,
+                    top,
+                    right,
+                    bottom,
+                };
+                unsafe { fn_player_viewport(view, margins) };
                 Ok(())
             })
             .await?;
@@ -391,7 +406,17 @@ pub async fn player_control(id: i32, control: Control) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::valid_viewport;
+    use super::{Events, Margins, VideoSize, valid_viewport};
+    use std::mem::{align_of, offset_of, size_of};
+
+    /// The layouts must match `FnMargins`, `FnVideoSize` and `FnEvents`.
+    #[test]
+    fn ffi_layouts_match_the_header() {
+        assert_eq!((size_of::<Margins>(), align_of::<Margins>()), (32, 8));
+        assert_eq!((size_of::<VideoSize>(), align_of::<VideoSize>()), (16, 8));
+        assert_eq!((size_of::<Events>(), align_of::<Events>()), (24, 8));
+        assert_eq!(offset_of!(Events, size), 8);
+    }
 
     #[test]
     fn rejects_impossible_viewports() {

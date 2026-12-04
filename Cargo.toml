@@ -6,3 +6,8 @@ members = ["src-tauri"]
 codegen-units = 4
 lto = "thin"
 strip = true
+
+# _FORTIFY_SOURCE in .cargo/config.toml needs optimization, also for the C
+# code of -sys crates in development builds.
+[profile.dev.package."*"]
+opt-level = 1

@@ -12,13 +12,34 @@ RUN pnpm check && pnpm build
 FROM rust:1.97-bookworm AS toolchain
 RUN apt-get update && apt-get install -y --no-install-recommends \
         libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev \
-        librsvg2-dev libmpv-dev libegl-dev pkg-config \
+        librsvg2-dev libmpv-dev libegl-dev libepoxy-dev pkg-config \
+        clang-16 lld-16 llvm-16 \
     && rm -rf /var/lib/apt/lists/* \
+    && for tool in clang clang++ ld.lld llvm-ar; do \
+        ln -s "/usr/bin/$tool-16" "/usr/local/bin/$tool"; \
+    done \
     && rustup component add rustfmt clippy
+
+# The list form of Checks in .clang-tidy needs clang-tidy 17 or later, which
+# Debian ships from trixie. The build itself stays on bookworm and clang 16.
+FROM debian:trixie-slim AS native-lint
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        clang-format-19 clang-tidy-19 libwebkit2gtk-4.1-dev libmpv-dev libepoxy-dev libegl-dev pkg-config \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+COPY .clang-format .clang-tidy ./
+COPY src-tauri/native/ src-tauri/native/
+RUN clang-format-19 --dry-run --Werror src-tauri/native/include/frostnova/player/*.hpp src-tauri/native/player/*.cpp \
+    && clang-tidy-19 --quiet --warnings-as-errors='*' src-tauri/native/player/*.cpp -- \
+        -std=c++20 -Isrc-tauri/native/include \
+        $(pkg-config --cflags-only-I webkit2gtk-4.1 mpv epoxy | sed 's/-I/-isystem /g') \
+    && touch /native-lint.ok
 
 FROM toolchain AS build
 WORKDIR /app
+COPY --from=native-lint /native-lint.ok /tmp/
 COPY Cargo.toml Cargo.lock ./
+COPY .cargo/ .cargo/
 COPY src-tauri/ src-tauri/
 COPY --from=frontend /app/dist/ dist/
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
