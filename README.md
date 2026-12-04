@@ -84,8 +84,9 @@ Applications that use the desktop MIME association, including `xdg-open .`,
 can then open directories in FrostNova.
 
 The host needs Linux 6.7 or later with Landlock enabled, WebKitGTK 4.1,
-GTK 3, the Polkit agent library and libmpv (`libmpv.so.2`). The players decode audio and video with
-libmpv, so playback supports the formats your FFmpeg build decodes.
+GTK 3, the Polkit agent library, libavformat, libavcodec and libmpv
+(`libmpv.so.2`). The players decode audio and video with libmpv, so playback
+supports the formats your FFmpeg build decodes.
 
 ## Fedora Copr
 
@@ -208,9 +209,10 @@ through a private descriptor.
 
 Right-click an item and choose **Properties** to see its MIME type, size,
 modification time, permissions, and ownership. The `file` utility improves MIME
-detection. `ffprobe` adds codecs and stream details for audio and video,
-and codecs, pixel formats, and dimensions for supported images. On Fedora,
-install `file` and `ffmpeg-free` for this metadata.
+detection. libavformat and libavcodec add codecs and stream details for audio
+and video, and codecs, pixel formats, and dimensions for supported images. On
+Fedora, install `file` for this metadata; the FFmpeg libraries come with
+libmpv.
 Properties also calculates MD5, SHA-256, and SHA-512 in the background and
 offers a copy button for each checksum.
 

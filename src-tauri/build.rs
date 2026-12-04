@@ -23,16 +23,24 @@ fn main() {
         "frostnova_surface",
         "native/player/surface.cpp",
         &["webkit2gtk-4.1", "mpv", "epoxy", "egl"],
+        false,
     );
     native_code(
         "frostnova_polkit",
         "native/polkit/agent.cpp",
         &["polkit-agent-1"],
+        false,
+    );
+    native_code(
+        "frostnova_media",
+        "native/media/probe.cpp",
+        &["glib-2.0", "libavformat", "libavcodec", "libavutil"],
+        true,
     );
     tauri_build::build()
 }
 
-fn native_code(name: &str, source: &str, packages: &[&str]) {
+fn native_code(name: &str, source: &str, packages: &[&str], defer_links: bool) {
     let mut build = cc::Build::new();
     // Optimize even in development builds, which _FORTIFY_SOURCE requires.
     build
@@ -50,7 +58,10 @@ fn native_code(name: &str, source: &str, packages: &[&str]) {
     // compiler's own directories stay last so that `#include_next` works.
     let mut includes = BTreeSet::new();
     for package in packages {
-        let library = pkg_config::probe_library(package)
+        let mut config = pkg_config::Config::new();
+        config.cargo_metadata(!defer_links);
+        let library = config
+            .probe(package)
             .unwrap_or_else(|error| panic!("{package} is required: {error}"));
         includes.extend(library.include_paths);
     }
@@ -73,6 +84,13 @@ fn native_code(name: &str, source: &str, packages: &[&str]) {
     match name {
         "frostnova_surface" => println!("cargo:rustc-link-arg=-lepoxy"),
         "frostnova_polkit" => println!("cargo:rustc-link-arg=-lpolkit-agent-1"),
+        "frostnova_media" => {
+            println!("cargo:rustc-link-arg=-Wl,--no-as-needed");
+            println!("cargo:rustc-link-arg=-lglib-2.0");
+            for library in ["avformat", "avcodec", "avutil"] {
+                println!("cargo:rustc-link-arg=-l{library}");
+            }
+        }
         _ => {}
     }
 }

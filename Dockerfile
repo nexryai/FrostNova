@@ -12,7 +12,8 @@ RUN pnpm check && pnpm build
 FROM rust:1.97-bookworm AS toolchain
 RUN apt-get update && apt-get install -y --no-install-recommends \
         libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev \
-        librsvg2-dev libmpv-dev libegl-dev libepoxy-dev libpolkit-agent-1-dev pkg-config \
+        librsvg2-dev libmpv-dev libegl-dev libepoxy-dev libpolkit-agent-1-dev \
+        libavformat-dev libavcodec-dev libavutil-dev pkg-config \
         clang-16 lld-16 llvm-16 \
     && rm -rf /var/lib/apt/lists/* \
     && for tool in clang clang++ ld.lld llvm-ar; do \
@@ -24,17 +25,21 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Debian ships from trixie. The build itself stays on bookworm and clang 16.
 FROM debian:trixie-slim AS native-lint
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        clang-format-19 clang-tidy-19 libwebkit2gtk-4.1-dev libmpv-dev libepoxy-dev libegl-dev libpolkit-agent-1-dev pkg-config \
+        clang-format-19 clang-tidy-19 libwebkit2gtk-4.1-dev libmpv-dev libepoxy-dev libegl-dev libpolkit-agent-1-dev \
+        libavformat-dev libavcodec-dev libavutil-dev pkg-config \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY .clang-format .clang-tidy ./
 COPY src-tauri/native/ src-tauri/native/
-RUN clang-format-19 --dry-run --Werror src-tauri/native/include/frostnova/player/*.hpp src-tauri/native/player/*.cpp src-tauri/native/polkit/*.cpp \
+RUN clang-format-19 --dry-run --Werror src-tauri/native/include/frostnova/player/*.hpp src-tauri/native/include/frostnova/media/*.hpp \
+        src-tauri/native/player/*.cpp src-tauri/native/polkit/*.cpp src-tauri/native/media/*.cpp \
     && clang-tidy-19 --quiet --warnings-as-errors='*' src-tauri/native/player/*.cpp -- \
         -std=c++20 -Isrc-tauri/native/include \
         $(pkg-config --cflags-only-I webkit2gtk-4.1 mpv epoxy | sed 's/-I/-isystem /g') \
     && clang-tidy-19 --quiet --warnings-as-errors='*' src-tauri/native/polkit/*.cpp -- \
         -std=c++20 $(pkg-config --cflags-only-I polkit-agent-1 | sed 's/-I/-isystem /g') \
+    && clang-tidy-19 --quiet --warnings-as-errors='*' src-tauri/native/media/*.cpp -- \
+        -std=c++20 -Isrc-tauri/native/include $(pkg-config --cflags-only-I glib-2.0 libavformat libavcodec libavutil | sed 's/-I/-isystem /g') \
     && touch /native-lint.ok
 
 FROM toolchain AS test

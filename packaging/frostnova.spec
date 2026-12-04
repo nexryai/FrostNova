@@ -26,11 +26,11 @@ BuildRequires:  webkit2gtk4.1-devel
 BuildRequires:  polkit-devel
 BuildRequires:  mpv-devel
 BuildRequires:  libepoxy-devel
+BuildRequires:  ffmpeg-free-devel
 BuildRequires:  desktop-file-utils
 
 Requires:       polkit
 Requires:       hicolor-icon-theme
-Recommends:     ffmpeg-free
 
 %description
 FrostNova is a file manager with an integrated photo viewer, text editor,

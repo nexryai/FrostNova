@@ -6,7 +6,7 @@ RUN dnf -y --setopt=install_weak_deps=False install \
         make rpm-build rpmdevtools git nodejs22-npm \
         cargo rust clang lld llvm gcc-c++ pkgconf-pkg-config \
         gtk3-devel webkit2gtk4.1-devel polkit-devel mpv-devel \
-        libepoxy-devel desktop-file-utils \
+        libepoxy-devel ffmpeg-free-devel desktop-file-utils \
     && dnf clean all
 WORKDIR /src
 COPY . .
