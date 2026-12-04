@@ -3,6 +3,7 @@
 // GTK owns the GL context: a GtkGLArea sits below the WebKitWebView in a
 // GtkOverlay, and the webview draws the existing player controls with a
 // transparent background. Decoded frames never cross the JavaScript bridge.
+// The ambient light is rendered here for every video frame mpv delivers.
 //
 // libmpv's client API may block on the thread that renders, so the GTK thread
 // only creates and frees the render context and draws. Rust owns the mpv
@@ -16,6 +17,11 @@
 #include <mpv/render_gl.h>
 #include <webkit2/webkit2.h>
 
+// The ambient light samples the frame at the size the original canvas used.
+#define AMBIENT_WIDTH 64
+#define AMBIENT_HEIGHT 36
+#define AMBIENT_FADE_US 1000000
+
 enum { OBSERVE_WIDTH = 1, OBSERVE_HEIGHT };
 
 typedef struct {
@@ -28,6 +34,10 @@ typedef struct {
     // Margins of the video box as fractions of the window: left, top, right, bottom.
     double margin[4];
     gint64 dw, dh;
+    gint64 ambient_start;
+    // The frame sample, its blurred copy, and the programs that blur and show it.
+    GLuint vao, fbo[2], texture[2], blur, show;
+    GLint u_blur_texel, u_show_fade;
 } Player;
 
 static void *gl_proc(void *context, const char *name) {
@@ -65,6 +75,178 @@ static void frame_ready(void *data) {
         g_main_context_invoke_full(NULL, G_PRIORITY_DEFAULT_IDLE, update, p, NULL);
 }
 
+static GLuint shader(GLenum type, const char *version, const char *body) {
+    const char *sources[] = {version, body};
+    GLuint id = glCreateShader(type);
+    glShaderSource(id, 2, sources, NULL);
+    glCompileShader(id);
+    GLint ok = 0;
+    glGetShaderiv(id, GL_COMPILE_STATUS, &ok);
+    if (!ok) {
+        char log[512] = "";
+        glGetShaderInfoLog(id, sizeof log, NULL, log);
+        g_warning("FrostNova ambient shader: %s", log);
+    }
+    return id;
+}
+
+static const char *VERTEX =
+    "out vec2 uv;\n"
+    "void main() {\n"
+    "    vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);\n"
+    "    uv = p;\n"
+    "    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);\n"
+    "}\n";
+
+// The original CSS: 120% size, blur(100px), brightness(0.6), saturate(2), opacity 0.7.
+// The blur runs once on the small sample, so the window-sized pass reads one texel.
+static const char *BLUR =
+    "uniform sampler2D frame;\n"
+    "uniform vec2 texel;\n"
+    "in vec2 uv;\n"
+    "out vec4 color;\n"
+    "void main() {\n"
+    "    vec3 sum = vec3(0.0);\n"
+    "    float total = 0.0;\n"
+    "    for (int x = -4; x <= 4; x++) {\n"
+    "        for (int y = -4; y <= 4; y++) {\n"
+    "            float w = exp(-float(x * x + y * y) / 8.0);\n"
+    "            sum += texture(frame, uv + vec2(x, y) * texel).rgb * w;\n"
+    "            total += w;\n"
+    "        }\n"
+    "    }\n"
+    "    color = vec4(sum / total, 1.0);\n"
+    "}\n";
+
+static const char *SHOW =
+    "uniform sampler2D frame;\n"
+    "uniform float fade;\n"
+    "in vec2 uv;\n"
+    "out vec4 color;\n"
+    "void main() {\n"
+    "    vec3 c = texture(frame, (uv - 0.5) / 1.2 + 0.5).rgb * 0.6;\n"
+    "    float l = dot(c, vec3(0.2126, 0.7152, 0.0722));\n"
+    "    c = clamp(mix(vec3(l), c, 2.0), 0.0, 1.0);\n"
+    "    color = vec4(c * 0.7 * fade, 1.0);\n"
+    "}\n";
+
+static GLuint program(const char *version, const char *fragment_body) {
+    GLuint vertex = shader(GL_VERTEX_SHADER, version, VERTEX);
+    GLuint fragment = shader(GL_FRAGMENT_SHADER, version, fragment_body);
+    GLuint id = glCreateProgram();
+    glAttachShader(id, vertex);
+    glAttachShader(id, fragment);
+    glLinkProgram(id);
+    glDeleteShader(vertex);
+    glDeleteShader(fragment);
+    GLint ok = 0;
+    glGetProgramiv(id, GL_LINK_STATUS, &ok);
+    if (ok) {
+        glUseProgram(id);
+        glUniform1i(glGetUniformLocation(id, "frame"), 0);
+        glUseProgram(0);
+        return id;
+    }
+    glDeleteProgram(id);
+    return 0;
+}
+
+static void ambient_free(Player *p);
+
+static gboolean ambient_init(Player *p) {
+    if (p->show) return TRUE;
+    GdkGLContext *context = gtk_gl_area_get_context(GTK_GL_AREA(p->area));
+    const char *version = context && gdk_gl_context_get_use_es(context)
+        ? "#version 300 es\nprecision mediump float;\n"
+        : "#version 150\n";
+    p->blur = program(version, BLUR);
+    p->show = program(version, SHOW);
+    if (!p->blur || !p->show) {
+        ambient_free(p);
+        return FALSE;
+    }
+    p->u_blur_texel = glGetUniformLocation(p->blur, "texel");
+    p->u_show_fade = glGetUniformLocation(p->show, "fade");
+    glGenVertexArrays(1, &p->vao);
+    glGenTextures(2, p->texture);
+    glGenFramebuffers(2, p->fbo);
+    for (int i = 0; i < 2; ++i) {
+        glBindTexture(GL_TEXTURE_2D, p->texture[i]);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, AMBIENT_WIDTH, AMBIENT_HEIGHT, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glBindFramebuffer(GL_FRAMEBUFFER, p->fbo[i]);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, p->texture[i], 0);
+    }
+    glBindTexture(GL_TEXTURE_2D, 0);
+    return TRUE;
+}
+
+static void ambient_free(Player *p) {
+    if (p->blur) glDeleteProgram(p->blur);
+    if (p->show) glDeleteProgram(p->show);
+    if (p->vao) {
+        glDeleteVertexArrays(1, &p->vao);
+        glDeleteFramebuffers(2, p->fbo);
+        glDeleteTextures(2, p->texture);
+    }
+    p->blur = p->show = p->vao = 0;
+}
+// Fills the area around the video with a blurred copy of the current frame.
+static void ambient(Player *p, GLint target, int w, int h) {
+    if (p->dw <= 0 || p->dh <= 0) return;
+    // The video box in GL coordinates, whose origin is the bottom left.
+    double bx = p->margin[0] * w, bw = w * (1.0 - p->margin[0] - p->margin[2]);
+    double by = p->margin[3] * h, bh = h * (1.0 - p->margin[1] - p->margin[3]);
+    if (bw < 2 || bh < 2) return;
+    double scale = fmin(bw / p->dw, bh / p->dh);
+    int vw = (int)lround(p->dw * scale), vh = (int)lround(p->dh * scale);
+    int x0 = (int)lround(bx + (bw - vw) / 2), y0 = (int)lround(by + (bh - vh) / 2);
+    int x1 = x0 + vw, y1 = y0 + vh;
+    if (vw < 4 || vh < 4 || !ambient_init(p)) return;
+
+    gint64 now = g_get_monotonic_time();
+    if (!p->ambient_start) p->ambient_start = now;
+    float fade = fminf(1.0f, (float)(now - p->ambient_start) / AMBIENT_FADE_US);
+
+    glDisable(GL_SCISSOR_TEST);
+    glDisable(GL_BLEND);
+    glDisable(GL_DEPTH_TEST);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, target);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, p->fbo[0]);
+    glBlitFramebuffer(x0 + 1, y0 + 1, x1 - 1, y1 - 1, 0, 0, AMBIENT_WIDTH, AMBIENT_HEIGHT, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+    glBindVertexArray(p->vao);
+    glActiveTexture(GL_TEXTURE0);
+
+    glBindFramebuffer(GL_FRAMEBUFFER, p->fbo[1]);
+    glViewport(0, 0, AMBIENT_WIDTH, AMBIENT_HEIGHT);
+    glUseProgram(p->blur);
+    glUniform2f(p->u_blur_texel, 1.0f / AMBIENT_WIDTH, 1.0f / AMBIENT_HEIGHT);
+    glBindTexture(GL_TEXTURE_2D, p->texture[0]);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+
+    glBindFramebuffer(GL_FRAMEBUFFER, target);
+    glViewport(0, 0, w, h);
+    glUseProgram(p->show);
+    glUniform1f(p->u_show_fade, fade);
+    glBindTexture(GL_TEXTURE_2D, p->texture[1]);
+    glEnable(GL_SCISSOR_TEST);
+    const int bars[4][4] = {
+        {0, 0, w, y0}, {0, y1, w, h - y1}, {0, y0, x0, y1 - y0}, {x1, y0, w - x1, y1 - y0},
+    };
+    for (int i = 0; i < 4; ++i) {
+        if (bars[i][2] <= 0 || bars[i][3] <= 0) continue;
+        glScissor(bars[i][0], bars[i][1], bars[i][2], bars[i][3]);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+    }
+    glDisable(GL_SCISSOR_TEST);
+    glBindVertexArray(0);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glUseProgram(0);
+}
+
 static gboolean draw(GtkGLArea *area, GdkGLContext *context, gpointer data) {
     (void)context;
     Player *p = data;
@@ -84,6 +266,8 @@ static gboolean draw(GtkGLArea *area, GdkGLContext *context, gpointer data) {
         {MPV_RENDER_PARAM_OPENGL_FBO, &fbo}, {MPV_RENDER_PARAM_FLIP_Y, &flip}, {0},
     };
     mpv_render_context_render(p->render, params);
+    ambient(p, target, w, h);
+    glBindFramebuffer(GL_FRAMEBUFFER, target);
     return TRUE;
 }
 
@@ -109,6 +293,7 @@ static void release(Player *p) {
         p->render = NULL;
     }
     p->dw = p->dh = 0;
+    p->ambient_start = 0;
 }
 
 static void stop(Player *p) {
@@ -118,8 +303,10 @@ static void stop(Player *p) {
 }
 
 static void unrealize(GtkWidget *area, gpointer data) {
-    (void)area;
-    release((Player *)data);
+    Player *p = data;
+    release(p);
+    gtk_gl_area_make_current(GTK_GL_AREA(area));
+    ambient_free(p);
 }
 
 static void destroy(GtkWidget *widget, gpointer data) {
@@ -259,7 +446,7 @@ void fn_player_viewport(WebKitWebView *view, double left, double top, double rig
     if (p->render) gtk_gl_area_queue_render(GTK_GL_AREA(p->area));
 }
 
-// Records the displayed video size. GTK thread.
+// Records the displayed video size for the ambient light. GTK thread.
 void fn_player_video_size(WebKitWebView *view, gint64 width, gint64 height) {
     Player *p = player(view);
     p->dw = width;

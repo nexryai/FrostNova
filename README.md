@@ -193,7 +193,8 @@ Audio and video play in libmpv inside the FrostNova process, not in WebKitGTK,
 and the content security policy allows no media URLs in the interface. libmpv
 draws video with OpenGL into a GTK surface below the transparent webview, which
 keeps the player controls on top; decoded frames never pass through the
-JavaScript bridge. The interface sends libmpv only the absolute path of
+JavaScript bridge. The ambient light around the video is drawn on the same
+surface from every frame. The interface sends libmpv only the absolute path of
 a local audio or video file and typed playback controls. libmpv loads no
 configuration, scripts, external subtitle or audio files, or playlist
 references, and the process-wide network restrictions also apply to it. It
