@@ -1,6 +1,9 @@
+import { useEffect, useState } from "react";
+
 import { IconCheck, IconDeviceDesktop, IconMoon, IconSun } from "@tabler/icons-react";
 
 import { useSettings } from "@/components/settings-provider";
+import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
@@ -8,18 +11,52 @@ import { Switch } from "@/components/ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ACCENTS } from "@/lib/accent";
-import type { Accent, Theme } from "@/lib/api";
+import { type Accent, api, errorMessage, type Theme } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 export function SettingsDialog({ onClose }: { onClose: () => void }) {
     const { settings, update, resolvedTheme } = useSettings();
+    const [isDefault, setIsDefault] = useState(false);
+    const [checkingDefault, setCheckingDefault] = useState(true);
+    const [settingDefault, setSettingDefault] = useState(false);
+    const [defaultError, setDefaultError] = useState("");
+
+    useEffect(() => {
+        let cancelled = false;
+        api.isDefaultFileManager()
+            .then((value) => {
+                if (!cancelled) setIsDefault(value);
+            })
+            .catch((error) => {
+                if (!cancelled) setDefaultError(errorMessage(error));
+            })
+            .finally(() => {
+                if (!cancelled) setCheckingDefault(false);
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, []);
+
+    const makeDefault = async () => {
+        setSettingDefault(true);
+        setDefaultError("");
+        try {
+            await api.setDefaultFileManager();
+            setIsDefault(true);
+        } catch (error) {
+            setDefaultError(errorMessage(error));
+        } finally {
+            setSettingDefault(false);
+        }
+    };
 
     return (
         <Dialog open onOpenChange={(open) => !open && onClose()}>
-            <DialogContent className="sm:max-w-md">
+            <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-md">
                 <DialogHeader>
                     <DialogTitle>Settings</DialogTitle>
-                    <DialogDescription>Adjust the appearance and the file view.</DialogDescription>
+                    <DialogDescription>Adjust the appearance, file view, and Linux desktop integration.</DialogDescription>
                 </DialogHeader>
                 <div className="grid gap-5">
                     <div className="flex items-center justify-between gap-4">
@@ -78,6 +115,31 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
                     <div className="flex items-center justify-between gap-4">
                         <Label htmlFor="hidden-files">Show hidden files</Label>
                         <Switch id="hidden-files" checked={settings.showHidden} onCheckedChange={(showHidden) => update({ showHidden })} />
+                    </div>
+                    <Separator />
+                    <div className="grid gap-2">
+                        <div className="flex items-center justify-between gap-4">
+                            <Label htmlFor="default-file-manager">Default file manager</Label>
+                            <Button id="default-file-manager" type="button" variant="outline" size="sm" disabled={checkingDefault || settingDefault || isDefault} onClick={makeDefault}>
+                                {isDefault ? (
+                                    <>
+                                        <IconCheck /> Already default
+                                    </>
+                                ) : settingDefault ? (
+                                    "Setting…"
+                                ) : checkingDefault ? (
+                                    "Checking…"
+                                ) : (
+                                    "Set as default"
+                                )}
+                            </Button>
+                        </div>
+                        <p className="text-xs text-muted-foreground">Open local folders in FrostNova from other applications.</p>
+                        {defaultError && (
+                            <p role="alert" className="break-words text-xs text-destructive">
+                                {defaultError}
+                            </p>
+                        )}
                     </div>
                 </div>
             </DialogContent>

@@ -67,7 +67,13 @@ a desktop menu, place `frostnova` in a directory in your `PATH` and copy
 `assets/me.nexryai.frostnova.desktop` into
 `${XDG_DATA_HOME:-$HOME/.local/share}/applications/`.
 
-To make FrostNova the default application for local directories for your user:
+To make FrostNova the default application for local directories for your user,
+open **Settings → Default file manager → Set as default**. FrostNova registers
+the running executable if it does not already have a desktop entry. Keep the
+executable at that location so the desktop can launch it.
+
+If you installed the desktop entry manually, you can also set the default from
+a terminal:
 
 ```sh
 xdg-mime default me.nexryai.frostnova.desktop inode/directory

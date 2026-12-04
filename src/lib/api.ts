@@ -145,6 +145,8 @@ export interface FileProperties {
 }
 
 export const api = {
+    isDefaultFileManager: () => invoke<boolean>("is_default_file_manager"),
+    setDefaultFileManager: () => invoke<void>("set_default_file_manager"),
     copyFiles: (paths: string[], cut: boolean, id: string) => invoke<void>("copy_files", { paths, cut, id }),
     clearFileClipboard: (id: string) => invoke<void>("clear_file_clipboard", { id }),
     storageVolumes: () => invoke<StorageVolume[]>("storage_volumes"),

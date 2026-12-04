@@ -40,6 +40,7 @@ WORKDIR /app
 COPY --from=native-lint /native-lint.ok /tmp/
 COPY Cargo.toml Cargo.lock ./
 COPY .cargo/ .cargo/
+COPY assets/me.nexryai.frostnova.desktop assets/
 COPY src-tauri/ src-tauri/
 COPY --from=frontend /app/dist/ dist/
 RUN --mount=type=cache,target=/usr/local/cargo/registry \

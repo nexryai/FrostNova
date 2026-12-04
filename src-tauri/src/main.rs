@@ -3,6 +3,7 @@ mod archive;
 mod archive_name;
 mod checksums;
 mod clipboard;
+mod desktop;
 mod files;
 mod launcher;
 mod network_drives;
@@ -103,6 +104,8 @@ fn main() -> ExitCode {
             allow_photo,
             clipboard::copy_files,
             clipboard::clear_file_clipboard,
+            desktop::is_default_file_manager,
+            desktop::set_default_file_manager,
             files::launch,
             files::places,
             files::list_directory,
