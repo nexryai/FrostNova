@@ -247,6 +247,34 @@ static void ambient(Player *p, GLint target, int w, int h) {
     glUseProgram(0);
 }
 
+// GTK uses this context to copy the area into the window and can leave pixel
+// transfer state behind, which would make mpv upload frames from the wrong
+// memory; mpv and the ambient pass leave their own state. Reset what either
+// side assumes is at its default.
+static void reset_state(int w, int h) {
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+    glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+    const GLenum store[] = {
+        GL_PACK_ROW_LENGTH, GL_PACK_SKIP_ROWS, GL_PACK_SKIP_PIXELS,
+        GL_UNPACK_ROW_LENGTH, GL_UNPACK_SKIP_ROWS, GL_UNPACK_SKIP_PIXELS,
+        GL_UNPACK_IMAGE_HEIGHT, GL_UNPACK_SKIP_IMAGES,
+    };
+    for (size_t i = 0; i < G_N_ELEMENTS(store); ++i) glPixelStorei(store[i], 0);
+    glPixelStorei(GL_PACK_ALIGNMENT, 4);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glBindVertexArray(0);
+    glUseProgram(0);
+    glDisable(GL_SCISSOR_TEST);
+    glDisable(GL_BLEND);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_STENCIL_TEST);
+    glDisable(GL_CULL_FACE);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glViewport(0, 0, w, h);
+}
+
 static gboolean draw(GtkGLArea *area, GdkGLContext *context, gpointer data) {
     (void)context;
     Player *p = data;
@@ -265,9 +293,11 @@ static gboolean draw(GtkGLArea *area, GdkGLContext *context, gpointer data) {
     mpv_render_param params[] = {
         {MPV_RENDER_PARAM_OPENGL_FBO, &fbo}, {MPV_RENDER_PARAM_FLIP_Y, &flip}, {0},
     };
+    reset_state(w, h);
     mpv_render_context_render(p->render, params);
     ambient(p, target, w, h);
     glBindFramebuffer(GL_FRAMEBUFFER, target);
+    reset_state(w, h);
     return TRUE;
 }
 
@@ -390,6 +420,14 @@ mpv_handle *fn_player_open(WebKitWebView *view, const char *path, int video, int
     int result = 0;
     for (size_t i = 0; i < G_N_ELEMENTS(options) && result >= 0; ++i)
         result = mpv_set_option_string(mpv, options[i][0], options[i][1]);
+    // Built-in Lua scripts (stats, console, track selection, ...) are not
+    // needed. Older mpv versions lack some of these options, so ignore errors.
+    const char *scripts[] = {
+        "load-stats-overlay", "load-osd-console", "load-auto-profiles", "load-select",
+        "load-positioning", "load-commands", "load-context-menu",
+    };
+    for (size_t i = 0; i < G_N_ELEMENTS(scripts) && result >= 0; ++i)
+        mpv_set_option_string(mpv, scripts[i], "no");
     for (int i = 0; i < 4 && result >= 0; ++i) {
         char value[G_ASCII_DTOSTR_BUF_SIZE];
         result = mpv_set_option_string(mpv, MARGINS[i], g_ascii_dtostr(value, sizeof value, p->margin[i]));
