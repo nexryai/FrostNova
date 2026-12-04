@@ -98,11 +98,13 @@ publish it, create a Copr project and an SCM package with these settings:
 | Clone URL | `https://github.com/nexryai/FrostNova.git` |
 | Committish | `main` |
 | Subdirectory | *(empty)* |
-| Spec file | `packaging/frostnova.spec` |
+| Spec file | `packaging/frostnova.spec` (blank also works) |
 | Build SRPM from the source | **make srpm** |
 
-Enable auto-rebuild in Copr to publish subsequent commits. `make srpm` generates
-an SRPM from the Git commit, including the Rust and JavaScript lockfiles. During
+Enable auto-rebuild in Copr to publish subsequent commits. If the Spec File
+field is blank, Copr passes the repository root; `.copr/Makefile` then uses
+`packaging/frostnova.spec`. `make srpm` generates an SRPM from the Git commit,
+including the Rust and JavaScript lockfiles. During
 the binary build, Copr downloads those locked dependencies, then builds the
 frontend and the executable with Clang and LLD. The package installs the
 executable in `/usr/bin` and the desktop entry in `/usr/share/applications`.
