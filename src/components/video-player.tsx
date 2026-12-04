@@ -51,7 +51,6 @@ const VideoPlayer = forwardRef<HTMLMediaElement, VideoPlayerProps>(({ src, path,
     const [chapters, setChapters] = useState<Awaited<ReturnType<typeof api.videoChapters>>>([]);
     const [chapterError, setChapterError] = useState<string | null>(null);
     const [starting, setStarting] = useState(true);
-    const [hasMetadata, setHasMetadata] = useState(false);
     const [slowStart, setSlowStart] = useState(false);
     const [mediaError, setMediaError] = useState<string | null>(null);
     const [playError, setPlayError] = useState<string | null>(null);
@@ -66,7 +65,6 @@ const VideoPlayer = forwardRef<HTMLMediaElement, VideoPlayerProps>(({ src, path,
         setStarting(true);
         setSlowStart(false);
         if (video.error) {
-            setHasMetadata(false);
             video.load();
         }
         void video.play().catch((error) => {
@@ -350,7 +348,6 @@ const VideoPlayer = forwardRef<HTMLMediaElement, VideoPlayerProps>(({ src, path,
                     ref={videoRef}
                     src={src}
                     preload="metadata"
-                    onLoadedMetadata={() => setHasMetadata(true)}
                     onPlaying={() => {
                         setStarting(false);
                         setSlowStart(false);
@@ -371,10 +368,10 @@ const VideoPlayer = forwardRef<HTMLMediaElement, VideoPlayerProps>(({ src, path,
                         setIsPlaying(false);
                     }}
                 />
-                {(starting || playError || mediaError) && (
+                {(troubleshoot || playError) && (
                     <div className="absolute mx-4 max-w-md rounded-lg bg-black/80 px-4 py-3 text-center text-sm text-white">
                         <div role="status">
-                            {mediaError ? `This video could not be played. ${mediaError}` : playError || (slowStart ? "The video is taking longer than expected to start." : hasMetadata ? "Waiting for video playback…" : "Reading video information…")}
+                            {mediaError ? `This video could not be played. ${mediaError}` : playError || "The video is taking longer than expected to start."}
                             {troubleshoot && hasPgs && <p className="mt-2">This MKV contains Blu-ray PGS subtitles, which can prevent WebKitGTK from playing the video.</p>}
                         </div>
                         {(troubleshoot || playError) && (
