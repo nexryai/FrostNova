@@ -1,318 +1,75 @@
-// The player comes from twilight-cloud's VideoPlayer component
-// (https://github.com/nexryai/twilight-cloud). FrostNova plays local files,
-// so the video element loads the file directly instead of through Shaka
-// Player, and the thumbnail capture for uploads is left out.
+// Twilight-cloud controls over the native libmpv rendering surface.
 import type React from "react";
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { IconMaximize, IconPictureInPicture, IconPlayerPause, IconPlayerPlay, IconSettings, IconVolume, IconVolumeOff } from "@tabler/icons-react";
 
-import { api, errorMessage } from "@/lib/api";
+import { formatTime, type Player } from "@/lib/player";
 
-interface VideoPlayerProps {
-    src: string;
-    path: string;
-    onOpenWith: () => void;
-}
-
-const AMBIENT_INTERVAL_MS = 500;
-const SLOW_START_MS = 12_000;
-
-// WebKitGTK exposes the HTML audioTracks API, which is not in TypeScript's DOM library.
-interface AudioTrack {
-    id: string;
-    label: string;
-    language: string;
-    enabled: boolean;
-}
-interface TrackList extends EventTarget, ArrayLike<AudioTrack> {}
-function audioTracks(video: HTMLVideoElement | null) {
-    return (video as (HTMLVideoElement & { audioTracks?: TrackList }) | null)?.audioTracks;
-}
-
-const VideoPlayer = forwardRef<HTMLMediaElement, VideoPlayerProps>(({ src, path, onOpenWith }, ref) => {
-    const videoRef = useRef<HTMLVideoElement>(null);
-    const ambientRef = useRef<HTMLCanvasElement>(null);
-    const previousAmbientRef = useRef<HTMLCanvasElement>(null);
-    const containerRef = useRef<HTMLDivElement>(null);
-    const controlsTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-    const [isPlaying, setIsPlaying] = useState(false);
-    const [currentTime, setCurrentTime] = useState(0);
-    const [duration, setDuration] = useState(0);
-    const [volume, setVolume] = useState(1);
-    const [isMuted, setIsMuted] = useState(false);
-    const [playbackRate, setPlaybackRate] = useState(1);
+export default function VideoPlayer({ player }: { player: Player }) {
+    const { time: currentTime, duration, muted: isMuted, speed: playbackRate } = player;
+    const volume = player.volume / 100;
+    const isPlaying = !player.paused && !player.ended;
+    const tracks = player.details?.tracks ?? [];
+    const chapters = player.details?.chapters ?? [];
     const [showSpeedMenu, setShowSpeedMenu] = useState(false);
     const [showControls, setShowControls] = useState(true);
-    const [buffered, setBuffered] = useState(0);
-    const [isFullWidth, setIsFullWidth] = useState(false);
-    const [tracks, setTracks] = useState<{ id: string; name: string; enabled: boolean }[]>([]);
-    const [chapters, setChapters] = useState<Awaited<ReturnType<typeof api.videoChapters>>>([]);
-    const [chapterError, setChapterError] = useState<string | null>(null);
-    const [starting, setStarting] = useState(true);
-    const [slowStart, setSlowStart] = useState(false);
-    const [mediaError, setMediaError] = useState<string | null>(null);
-    const [playError, setPlayError] = useState<string | null>(null);
-    const [hasPgs, setHasPgs] = useState(false);
-    const troubleshoot = (starting && slowStart) || mediaError !== null;
+    const [compact, setCompact] = useState(false);
+    const controlsTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const boxRef = useRef<HTMLDivElement>(null);
+    const playerRef = useRef(player);
+    playerRef.current = player;
 
-    const startPlayback = useCallback(() => {
-        const video = videoRef.current;
-        if (!video) return;
-        setPlayError(null);
-        setMediaError(null);
-        setStarting(true);
-        setSlowStart(false);
-        if (video.error) {
-            video.load();
-        }
-        void video.play().catch((error) => {
-            if (videoRef.current !== video || video.error || error.name === "AbortError") return;
-            setPlayError(error.name === "NotAllowedError" ? "Press Play to start the video." : errorMessage(error));
-            setStarting(false);
-        });
-    }, []);
-
-    // Request playback even when WebKit has not finished its metadata preload.
-    useEffect(startPlayback, [startPlayback]);
-
+    // mpv draws below the webview, so tell it where the video element used to be.
     useEffect(() => {
-        if (!starting) return;
-        const timer = window.setTimeout(() => setSlowStart(true), SLOW_START_MS);
-        return () => window.clearTimeout(timer);
-    }, [starting]);
-
-    useEffect(() => {
-        if (!troubleshoot || !path.toLowerCase().endsWith(".mkv")) return;
-        let active = true;
-        // WebKit's GStreamer text sink can reject PGS and halt the entire MKV.
-        void api.fileProperties(path).then(
-            ({ media }) => {
-                if (active) setHasPgs(media?.streams.some((stream) => stream.codec_name === "hdmv_pgs_subtitle") ?? false);
-            },
-            () => {},
-        );
-        return () => {
-            active = false;
+        const box = boxRef.current;
+        if (!box) return;
+        const report = () => {
+            const rect = box.getBoundingClientRect();
+            const width = window.innerWidth;
+            const height = window.innerHeight;
+            if (!width || !height || !rect.width || !rect.height) return;
+            const ratio = (value: number) => Math.min(0.99, Math.max(0, value));
+            void playerRef.current.setViewport([ratio(rect.left / width), ratio(rect.top / height), ratio((width - rect.right) / width), ratio((height - rect.bottom) / height)]);
         };
-    }, [path, troubleshoot]);
-
-    useEffect(() => {
-        if (!path.toLowerCase().endsWith(".mkv")) return;
-        let active = true;
-        api.videoChapters(path)
-            .then((result) => {
-                if (active) setChapters(result);
-            })
-            .catch((error) => {
-                if (active) setChapterError(errorMessage(error));
-            });
-        return () => {
-            active = false;
-        };
-    }, [path]);
-
-    useEffect(() => {
-        const video = videoRef.current;
-        const list = audioTracks(video);
-        if (!video || !list) return;
-        const refresh = () =>
-            setTracks(
-                Array.from(list, (track, index) => ({
-                    id: track.id || String(index),
-                    name: [track.label, track.language].filter(Boolean).join(" · ") || `Track ${index + 1}`,
-                    enabled: track.enabled,
-                })),
-            );
-        refresh();
-        video.addEventListener("loadedmetadata", refresh);
-        for (const event of ["addtrack", "removetrack", "change"]) list.addEventListener(event, refresh);
-        return () => {
-            video.removeEventListener("loadedmetadata", refresh);
-            for (const event of ["addtrack", "removetrack", "change"]) list.removeEventListener(event, refresh);
-        };
-    }, []);
-
-    useImperativeHandle<HTMLMediaElement | null, HTMLMediaElement | null>(ref, () => videoRef.current, []);
-
-    useEffect(() => {
-        const video = videoRef.current;
-        const canvas = ambientRef.current;
-        const previous = previousAmbientRef.current;
-        const background = previous?.getContext("2d", { alpha: false });
-        const context = canvas?.getContext("2d", { alpha: false });
-        if (!video || !canvas || !context || !background) return;
-
-        let lastTime = -1;
-        let nextSample = 0;
-        let lastDropped = 0;
-        let fade: Animation | undefined;
-        const sample = () => {
-            const now = performance.now();
-            if (now < nextSample || document.hidden || video.seeking || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || video.currentTime === lastTime) return;
-            background.drawImage(canvas, 0, 0);
-            context.drawImage(video, 0, 0, canvas.width, canvas.height);
-            // Fade the new sample over the last one on the compositor, without reading more video frames.
-            fade?.cancel();
-            fade = canvas.animate([{ opacity: 0 }, { opacity: 1 }], { duration: AMBIENT_INTERVAL_MS - 50, easing: "ease-in-out" });
-            const dropped = video.getVideoPlaybackQuality?.().droppedVideoFrames ?? 0;
-            const expensive = performance.now() - now > 12 || dropped > lastDropped;
-            nextSample = now + (expensive ? 2000 : AMBIENT_INTERVAL_MS);
-            lastDropped = dropped;
-            lastTime = video.currentTime;
-        };
-        const reset = () => {
-            context.clearRect(0, 0, canvas.width, canvas.height);
-            background.clearRect(0, 0, canvas.width, canvas.height);
-            lastTime = -1;
-        };
-        video.addEventListener("emptied", reset);
-        const timer = window.setInterval(sample, AMBIENT_INTERVAL_MS);
-        sample();
-        return () => {
-            window.clearInterval(timer);
-            fade?.cancel();
-            video.removeEventListener("emptied", reset);
-        };
-    }, []);
-
-    useEffect(() => {
-        const video = videoRef.current;
-        if (!video) return;
-
-        const handlePlaying = () => setIsPlaying(true);
-        const handlePause = () => setIsPlaying(false);
-        const handleTimeUpdate = () => setCurrentTime(video.currentTime);
-        const handleDurationChange = () => setDuration(video.duration);
-        const handleVolumeChange = () => {
-            setVolume(video.volume);
-            setIsMuted(video.muted);
-        };
-        const handleProgress = () => {
-            if (video.buffered.length > 0) {
-                setBuffered(video.buffered.end(video.buffered.length - 1));
-            }
-        };
-
-        video.addEventListener("playing", handlePlaying);
-        video.addEventListener("pause", handlePause);
-        video.addEventListener("timeupdate", handleTimeUpdate);
-        video.addEventListener("durationchange", handleDurationChange);
-        video.addEventListener("volumechange", handleVolumeChange);
-        video.addEventListener("progress", handleProgress);
-
-        return () => {
-            video.removeEventListener("playing", handlePlaying);
-            video.removeEventListener("pause", handlePause);
-            video.removeEventListener("timeupdate", handleTimeUpdate);
-            video.removeEventListener("durationchange", handleDurationChange);
-            video.removeEventListener("volumechange", handleVolumeChange);
-            video.removeEventListener("progress", handleProgress);
-        };
-    }, []);
-
-    useEffect(() => {
-        const video = videoRef.current;
-        if (!video) return;
-
-        const checkWidth = () => {
-            const videoWidth = video.getBoundingClientRect().width;
-            const windowWidth = window.innerWidth;
-            setIsFullWidth(Math.abs(videoWidth - windowWidth) < 16);
-        };
-
-        const observer = new ResizeObserver(checkWidth);
-        observer.observe(video);
-        window.addEventListener("resize", checkWidth);
-
-        checkWidth();
-
+        const observer = new ResizeObserver(report);
+        observer.observe(box);
+        window.addEventListener("resize", report);
+        report();
         return () => {
             observer.disconnect();
-            window.removeEventListener("resize", checkWidth);
+            window.removeEventListener("resize", report);
         };
     }, []);
-
-    const togglePlay = () => {
-        const video = videoRef.current;
-        if (!video) return;
-        if (video.paused || video.error) {
-            startPlayback();
-        } else {
-            video.pause();
-        }
-    };
-
-    const handleSeek = (e: React.MouseEvent<HTMLDivElement>) => {
-        const video = videoRef.current;
-        if (!video) return;
+    useEffect(
+        () => () => {
+            if (controlsTimeoutRef.current) clearTimeout(controlsTimeoutRef.current);
+        },
+        [],
+    );
+    const togglePlay = () => void player.toggle();
+    const toggleMute = () => void player.control({ type: "mute", value: !isMuted });
+    const fraction = (e: React.MouseEvent<HTMLDivElement>) => {
         const rect = e.currentTarget.getBoundingClientRect();
-        const pos = (e.clientX - rect.left) / rect.width;
-        video.currentTime = pos * video.duration;
+        return Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
     };
-
+    const handleSeek = (e: React.MouseEvent<HTMLDivElement>) => void player.seek(fraction(e) * duration);
     const handleVolumeChange = (e: React.MouseEvent<HTMLDivElement>) => {
-        const video = videoRef.current;
-        if (!video) return;
-        const rect = e.currentTarget.getBoundingClientRect();
-        const pos = (e.clientX - rect.left) / rect.width;
-        video.volume = Math.max(0, Math.min(1, pos));
-        if (video.volume > 0) video.muted = false;
+        void player.control({ type: "volume", value: fraction(e) * 100 });
+        if (isMuted) toggleMute();
     };
-
-    const toggleMute = () => {
-        const video = videoRef.current;
-        if (!video) return;
-        video.muted = !video.muted;
-    };
-
-    const changePlaybackRate = (rate: number) => {
-        const video = videoRef.current;
-        if (!video) return;
-        video.playbackRate = rate;
-        setPlaybackRate(rate);
+    const changePlaybackRate = (speed: number) => {
+        void player.control({ type: "speed", value: speed });
         setShowSpeedMenu(false);
     };
-
-    const togglePiP = async () => {
-        const video = videoRef.current;
-        if (!video) return;
-        try {
-            if (document.pictureInPictureElement) {
-                await document.exitPictureInPicture();
-            } else {
-                await video.requestPictureInPicture();
-            }
-        } catch (e) {
-            console.error("PiP Error:", e);
-        }
+    const togglePiP = () => {
+        void player.control({ type: "compact", value: !compact });
+        setCompact(!compact);
     };
-
-    const toggleFullscreen = async () => {
-        const container = containerRef.current;
-        if (!container) return;
-        try {
-            if (!document.fullscreenElement) {
-                await container.requestFullscreen();
-            } else {
-                await document.exitFullscreen();
-            }
-        } catch (e) {
-            console.error("Fullscreen Error:", e);
-        }
+    const toggleFullscreen = () => {
+        if (document.fullscreenElement) void document.exitFullscreen();
+        else void document.documentElement.requestFullscreen();
     };
-
-    const formatTime = (time: number) => {
-        const hours = Math.floor(time / 3600);
-        const minutes = Math.floor((time % 3600) / 60);
-        const seconds = Math.floor(time % 60);
-        if (hours > 0) {
-            return `${hours}:${minutes.toString().padStart(2, "0")}:${seconds.toString().padStart(2, "0")}`;
-        }
-        return `${minutes}:${seconds.toString().padStart(2, "0")}`;
-    };
-
     const handleMouseMove = () => {
         setShowControls(true);
         if (controlsTimeoutRef.current) {
@@ -337,72 +94,23 @@ const VideoPlayer = forwardRef<HTMLMediaElement, VideoPlayerProps>(({ src, path,
     const speedOptions = [0.5, 0.75, 1, 1.25, 1.5, 2];
 
     return (
-        <div ref={containerRef} className="group relative mx-auto aspect-video h-full max-w-full overflow-hidden bg-black pb-8" onMouseMove={handleMouseMove} onMouseLeave={handleMouseLeave}>
-            <div aria-hidden="true" className="pointer-events-none fixed inset-0 opacity-40">
-                <canvas ref={previousAmbientRef} width={4} height={3} className="absolute inset-0 h-full w-full" />
-                <canvas ref={ambientRef} width={4} height={3} className="absolute inset-0 h-full w-full" />
+        <div className="h-full w-full" onMouseMove={handleMouseMove} onMouseLeave={handleMouseLeave}>
+            <div className="mx-auto aspect-video h-full max-w-full pb-8">
+                <div ref={boxRef} className="h-full w-full" />
             </div>
-
-            <div className="relative z-10 flex h-full w-full items-center justify-center">
-                <video
-                    ref={videoRef}
-                    src={src}
-                    preload="metadata"
-                    onPlaying={() => {
-                        setStarting(false);
-                        setSlowStart(false);
-                        setPlayError(null);
-                    }}
-                    onPause={() => {
-                        setStarting(false);
-                        setSlowStart(false);
-                    }}
-                    playsInline
-                    className={`max-h-full max-w-full cursor-pointer object-contain ${!isFullWidth ? "rounded-lg" : ""}`}
-                    onClick={togglePlay}
-                    onError={(event) => {
-                        const error = event.currentTarget.error;
-                        if (!error || error.code === error.MEDIA_ERR_ABORTED) return;
-                        setMediaError(error.message || `Media error ${error.code}`);
-                        setStarting(false);
-                        setIsPlaying(false);
-                    }}
-                />
-                {(troubleshoot || playError) && (
-                    <div className="absolute mx-4 max-w-md rounded-lg bg-black/80 px-4 py-3 text-center text-sm text-white">
-                        <div role="status">
-                            {mediaError ? `This video could not be played. ${mediaError}` : playError || "The video is taking longer than expected to start."}
-                            {troubleshoot && hasPgs && <p className="mt-2">This MKV contains Blu-ray PGS subtitles, which can prevent WebKitGTK from playing the video.</p>}
-                        </div>
-                        {(troubleshoot || playError) && (
-                            <div className="mt-2 flex justify-center gap-4">
-                                {(mediaError || playError) && (
-                                    <button type="button" onClick={startPlayback} className="underline">
-                                        Retry
-                                    </button>
-                                )}
-                                <button type="button" onClick={onOpenWith} className="underline">
-                                    Open with another player
-                                </button>
-                            </div>
-                        )}
-                    </div>
-                )}
-            </div>
+            <button type="button" className="absolute inset-0" aria-label={isPlaying ? "Pause video" : "Play video"} onClick={togglePlay} />
             {/* Custom Controls */}
-            <div className={`fixed right-0 bottom-0 left-0 z-20 bg-linear-to-t from-black/90 via-black/60 to-transparent p-4 transition-opacity duration-300 ${showControls || showSpeedMenu ? "opacity-100" : "opacity-0"}`}>
+            <div className={`fixed right-0 bottom-0 left-0 z-20 bg-linear-to-t from-black/90 via-black/60 to-transparent p-4 transition-opacity duration-300 ${!isPlaying || showControls || showSpeedMenu ? "opacity-100" : "opacity-0"}`}>
                 {/* Progress Bar */}
                 <div className="mb-4">
                     <div className="group/progress relative h-1.5 cursor-pointer rounded-full bg-white/20" onClick={handleSeek}>
-                        {/* Buffered */}
-                        <div className="absolute h-full rounded-full bg-white/30" style={{ width: `${(buffered / duration) * 100}%` }} />
                         {/* Progress */}
-                        <div className="absolute h-full rounded-full bg-white" style={{ width: `${(currentTime / duration) * 100}%` }} />
+                        <div className="absolute h-full rounded-full bg-white" style={{ width: `${duration > 0 ? (currentTime / duration) * 100 : 0}%` }} />
                         {/* Thumb */}
                         <div
                             className="absolute top-1/2 h-3 w-3 -translate-y-1/2 rounded-full bg-white opacity-0 shadow-lg transition-opacity group-hover/progress:opacity-100"
                             style={{
-                                left: `${(currentTime / duration) * 100}%`,
+                                left: `${duration > 0 ? (currentTime / duration) * 100 : 0}%`,
                                 marginLeft: "-6px",
                             }}
                         />
@@ -448,16 +156,13 @@ const VideoPlayer = forwardRef<HTMLMediaElement, VideoPlayerProps>(({ src, path,
                                             Audio track
                                             <select
                                                 className="appearance-none rounded bg-gray-800 px-2 py-1 text-white"
-                                                value={tracks.findIndex((t) => t.enabled)}
+                                                value={player.aid}
                                                 onChange={(event) => {
-                                                    const list = audioTracks(videoRef.current);
-                                                    const index = Number(event.target.value);
-                                                    if (!list?.[index]) return;
-                                                    for (let n = 0; n < list.length; n++) list[n].enabled = n === index;
+                                                    void player.control({ type: "audio", value: Number(event.target.value) });
                                                 }}
                                             >
                                                 {tracks.map((track, index) => (
-                                                    <option key={track.id} value={index}>
+                                                    <option key={track.id} value={track.id}>
                                                         {index + 1}. {track.name}
                                                     </option>
                                                 ))}
@@ -474,11 +179,8 @@ const VideoPlayer = forwardRef<HTMLMediaElement, VideoPlayerProps>(({ src, path,
                                                         key={`${chapter.start}-${chapter.title}`}
                                                         className="block w-full truncate rounded px-2 py-1 text-left hover:bg-white/10"
                                                         onClick={() => {
-                                                            const video = videoRef.current;
-                                                            if (!video) return;
-                                                            const ended = video.ended;
-                                                            video.currentTime = chapter.start;
-                                                            if (ended) startPlayback();
+                                                            void player.seek(chapter.start);
+                                                            if (player.ended) void player.control({ type: "pause", value: false });
                                                             setShowSpeedMenu(false);
                                                         }}
                                                     >
@@ -488,7 +190,6 @@ const VideoPlayer = forwardRef<HTMLMediaElement, VideoPlayerProps>(({ src, path,
                                             </div>
                                         </div>
                                     )}
-                                    {chapterError && <p className="mb-2 text-xs">Chapters unavailable: {chapterError}</p>}
                                     <p className="px-2 text-xs text-gray-300">Playback speed</p>
                                     {speedOptions.map((speed) => (
                                         <button type="button" key={speed} onClick={() => changePlaybackRate(speed)} className={`block w-full px-4 py-2 text-left text-sm transition-colors hover:bg-white/10 ${playbackRate === speed ? "font-bold text-white" : "text-gray-200"}`}>
@@ -513,7 +214,4 @@ const VideoPlayer = forwardRef<HTMLMediaElement, VideoPlayerProps>(({ src, path,
             </div>
         </div>
     );
-});
-
-VideoPlayer.displayName = "VideoPlayer";
-export default VideoPlayer;
+}

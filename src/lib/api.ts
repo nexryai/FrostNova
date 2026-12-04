@@ -145,7 +145,6 @@ export interface FileProperties {
 }
 
 export const api = {
-    videoChapters: (path: string) => invoke<{ start: number; title: string | null }[]>("video_chapters", { path }),
     storageVolumes: () => invoke<StorageVolume[]>("storage_volumes"),
     storageMount: (uuid: string, unmount: boolean) => invoke<void>("storage_mount", { uuid, unmount }),
     networkDrives: () => invoke<NetworkDriveStatus[]>("network_drives"),
@@ -185,14 +184,6 @@ export const api = {
 export async function photoUrl(path: string): Promise<string> {
     await invoke<void>("allow_photo", { path });
     return convertFileSrc(path);
-}
-
-/**
- * Returns the URL that media elements use to play a local file. WebKitGTK
- * plays media only from http, blob and file URLs.
- */
-export function mediaUrl(path: string): string {
-    return `file://${path.split("/").map(encodeURIComponent).join("/")}`;
 }
 
 export function errorMessage(error: unknown): string {

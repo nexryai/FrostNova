@@ -13,9 +13,13 @@ path = "src/main.rs"
 custom-protocol = ["tauri/custom-protocol"]
 
 [build-dependencies]
+cc = "1"
+pkg-config = "0.3"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+glib = "0.22"
+tokio = { version = "1", features = ["sync"] }
 bzip2 = "0.6"
 dirs = "6"
 flate2 = "1"
@@ -32,7 +36,5 @@ tar = { version = "0.4", default-features = false }
 tauri = { version = "2", features = ["protocol-asset"] }
 tempfile = "3"
 trash = "5"
-# The same WebKitGTK bindings as wry, used to let media elements load local files.
-webkit2gtk = "3"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 zstd = "0.13"

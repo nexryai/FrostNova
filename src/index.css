@@ -169,3 +169,8 @@
         transform: translate(12%, 8%) scale(1.2);
     }
 }
+
+/* The GTK video surface sits behind this transparent part of the webview. */
+body:has(.mpv-video-page) {
+    background: transparent;
+}

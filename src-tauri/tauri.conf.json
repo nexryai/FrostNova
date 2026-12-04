@@ -20,7 +20,7 @@
                 "style-src": "'self' 'unsafe-inline'",
                 "font-src": "'self'",
                 "img-src": "'self' asset: http://asset.localhost",
-                "media-src": "file:",
+                "media-src": "'none'",
                 "connect-src": "ipc: http://ipc.localhost",
                 "object-src": "'none'",
                 "frame-src": "'none'",

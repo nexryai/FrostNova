@@ -63,9 +63,9 @@ a desktop menu, place `frostnova` in a directory in your `PATH` and copy
 `assets/me.nexryai.frostnova.desktop` into
 `${XDG_DATA_HOME:-$HOME/.local/share}/applications/`.
 
-The host needs Linux 6.7 or later with Landlock enabled, WebKitGTK 4.1 and
-GTK 3. WebKitGTK plays media and shows photos through GStreamer, so install
-the GStreamer base, good, and any other plugins your formats require.
+The host needs Linux 6.7 or later with Landlock enabled, WebKitGTK 4.1,
+GTK 3 and libmpv (`libmpv.so.2`). The players decode audio and video with
+libmpv, so playback supports the formats your FFmpeg build decodes.
 
 ## Shortcuts
 
@@ -88,7 +88,7 @@ the GStreamer base, good, and any other plugins your formats require.
 
 The video player's settings (gear icon) select the audio track and playback
 speed. For MKV files with chapters, select a chapter to seek to its start.
-Chapter names and timestamps require `ffprobe`; track switching uses WebKitGTK.
+libmpv reads the tracks and chapters.
 
 In the players, Space plays or pauses, Left and Right seek by five seconds, and
 M mutes. In the audio player, N and P play the next or previous track. In the
@@ -187,10 +187,17 @@ key. Terminal applications start in the first available terminal emulator.
 
 Photos load through Tauri's asset protocol, which serves only the photos you
 open in the viewer. They support the formats WebKitGTK renders, such as PNG,
-JPEG, GIF, WebP, AVIF, BMP and ICO. The GStreamer pipeline of WebKitGTK cannot
-read from the asset protocol, so FrostNova lets the interface load `file://`
-URLs and the content security policy allows them only in media elements.
-Playback supports the formats your GStreamer plugins decode.
+JPEG, GIF, WebP, AVIF, BMP and ICO.
+
+Audio and video play in libmpv inside the FrostNova process, not in WebKitGTK,
+and the content security policy allows no media URLs in the interface. libmpv
+draws video with OpenGL into a GTK surface below the transparent webview, which
+keeps the player controls on top; decoded frames never pass through the
+JavaScript bridge. The interface sends libmpv only the absolute path of
+a local audio or video file and typed playback controls. libmpv loads no
+configuration, scripts, external subtitle or audio files, or playlist
+references, and the process-wide network restrictions also apply to it. It
+uses hardware decoding when it is safe to (`hwdec=auto-safe`).
 
 Archives are extracted by a child process that runs the same executable in a
 hidden extraction mode. It receives the archive as a read-only standard input

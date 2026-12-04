@@ -6,6 +6,7 @@ mod files;
 mod launcher;
 mod network_drives;
 mod pdf;
+mod player;
 mod progress;
 mod properties;
 mod sandbox;
@@ -56,30 +57,6 @@ const APP_ID: &std::ffi::CStr = c"me.nexryai.frostnova";
 unsafe extern "C" {
     // GTK 3 sends the program name as the Wayland app ID.
     fn g_set_prgname(name: *const c_char);
-}
-
-/// Lets media elements load `file://` URLs.
-///
-/// The GStreamer media pipeline of WebKitGTK fetches only http, blob and
-/// file URLs, so it cannot read from the asset protocol. Treating the app
-/// scheme as local permits file URLs, and the content security policy
-/// limits them to media elements.
-fn allow_local_media(webview: tauri::webview::PlatformWebview) {
-    use webkit2gtk::{SecurityManagerExt, WebContextExt, WebViewExt};
-    let view = webview.inner();
-    let scheme = if cfg!(feature = "custom-protocol") {
-        "tauri"
-    } else {
-        "http"
-    };
-    if let Some(manager) = view
-        .context()
-        .and_then(|context| context.security_manager())
-    {
-        manager.register_uri_scheme_as_local(scheme);
-        // A document takes its permissions when it loads, so load it again.
-        view.reload();
-    }
 }
 
 fn main() -> ExitCode {
@@ -148,7 +125,10 @@ fn main() -> ExitCode {
             network_drives::add_network_drive,
             network_drives::network_drive_mount,
             properties::file_properties,
-            properties::video_chapters,
+            player::player_open,
+            player::player_status,
+            player::player_control,
+            player::player_close,
             checksums::file_checksums,
         ])
         .setup(|app| {
@@ -160,7 +140,7 @@ fn main() -> ExitCode {
                     .decorations(false)
                     .on_navigation(allowed)
                     .build()?;
-            window.with_webview(allow_local_media)?;
+            window.with_webview(player::attach)?;
             Ok(())
         })
         .run(tauri::generate_context!())

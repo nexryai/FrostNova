@@ -103,53 +103,6 @@ fn probe<T: serde::de::DeserializeOwned>(
     serde_json::from_slice(&output.stdout).map_err(|error| error.to_string())
 }
 
-#[derive(Serialize)]
-pub struct Chapter {
-    start: f64,
-    title: Option<String>,
-}
-
-#[tauri::command]
-pub async fn video_chapters(path: String) -> Result<Vec<Chapter>, String> {
-    #[derive(Deserialize)]
-    struct Chapters {
-        chapters: Vec<ProbeChapter>,
-    }
-    #[derive(Deserialize)]
-    struct ProbeChapter {
-        start_time: String,
-        tags: Option<Tags>,
-    }
-    #[derive(Deserialize)]
-    struct Tags {
-        title: Option<String>,
-    }
-    blocking(move || {
-        let path = Path::new(&path);
-        if !path.is_absolute()
-            || !path
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("mkv"))
-            || !path.is_file()
-        {
-            return Err("Expected a local Matroska video".to_owned());
-        }
-        let result: Chapters = probe(path, "matroska", "chapter=start_time:chapter_tags=title")?;
-        Ok(result
-            .chapters
-            .into_iter()
-            .filter_map(|chapter| {
-                let start: f64 = chapter.start_time.parse().ok()?;
-                (start.is_finite() && start >= 0.0).then(|| Chapter {
-                    start,
-                    title: chapter.tags.and_then(|tags| tags.title),
-                })
-            })
-            .collect())
-    })
-    .await
-}
-
 fn media(path: &Path) -> Result<Media, String> {
     let probe: Probe = probe(
         path,

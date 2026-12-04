@@ -1,12 +1,13 @@
 // The page layout follows twilight-cloud's player page
 // (https://github.com/nexryai/twilight-cloud).
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 
 import { IconAlertTriangle, IconCalendarEvent, IconExternalLink, IconFileInfo, IconFolder, IconPlaylist, IconTrashX, IconX } from "@tabler/icons-react";
 
 import AudioPlayer from "@/components/audio-player";
 import VideoPlayer from "@/components/video-player";
-import { baseName, type Entry, mediaUrl } from "@/lib/api";
+import { baseName, type Entry } from "@/lib/api";
+import { usePlayer } from "@/lib/player";
 
 interface MediaPageProps {
     entry: Entry;
@@ -19,27 +20,26 @@ interface MediaPageProps {
 }
 
 export default function MediaPage({ entry, tracks, onSelect, onClose, onTrash, onOpenWith }: MediaPageProps) {
-    const [error, setError] = useState<{ path: string; message: string } | null>(null);
-    const mediaRef = useRef<HTMLMediaElement | null>(null);
-    const url = mediaUrl(entry.path);
-    const failure = error?.path === entry.path ? error.message : null;
+    const player = usePlayer(entry.path);
+    const playerRef = useRef(player);
+    playerRef.current = player;
+    const failure = player.error;
     const audio = entry.kind === "audio";
     const position = tracks.findIndex((track) => track.path === entry.path);
     const folder = baseName(entry.path.slice(0, entry.path.lastIndexOf("/")) || "/");
 
     useEffect(() => {
         const handleKey = (event: KeyboardEvent) => {
-            const media = mediaRef.current;
-            if (!media || event.ctrlKey || event.altKey || event.metaKey || (event.target instanceof Element && event.target.closest("select"))) return;
+            const player = playerRef.current;
+            if (document.querySelector('[role="alertdialog"][data-open], [role="dialog"][data-open]') || event.ctrlKey || event.altKey || event.metaKey || (event.target instanceof Element && event.target.closest("select"))) return;
             if (event.key === " " || event.key === "k") {
                 event.preventDefault();
-                if (media.paused) void media.play();
-                else media.pause();
+                void player.toggle();
             } else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
                 event.preventDefault();
-                media.currentTime += event.key === "ArrowLeft" ? -5 : 5;
+                void player.seek(player.time + (event.key === "ArrowLeft" ? -5 : 5));
             } else if (event.key === "m") {
-                media.muted = !media.muted;
+                void player.control({ type: "mute", value: !player.muted });
             } else if (audio && (event.key === "n" || event.key === "p")) {
                 const next = tracks[position + (event.key === "n" ? 1 : -1)];
                 if (next) onSelect(next);
@@ -48,14 +48,6 @@ export default function MediaPage({ entry, tracks, onSelect, onClose, onTrash, o
         window.addEventListener("keydown", handleKey);
         return () => window.removeEventListener("keydown", handleKey);
     }, [audio, onSelect, position, tracks]);
-
-    const reportError = () => {
-        const detail = mediaRef.current?.error?.message;
-        setError({
-            path: entry.path,
-            message: `This file cannot be played. Install the GStreamer plugins for its format.${detail ? ` (${detail})` : ""}`,
-        });
-    };
 
     const header = (
         <div data-tauri-drag-region className="z-20 flex flex-none items-start justify-between p-8 transition-opacity duration-500 ease-in-out">
@@ -121,19 +113,19 @@ export default function MediaPage({ entry, tracks, onSelect, onClose, onTrash, o
         return (
             <div className="fixed inset-0 overflow-hidden bg-black">
                 <div className="absolute inset-x-0 top-0 z-20">{header}</div>
-                <div className={`absolute inset-0 ${failure ? "pt-24" : ""}`}>{failed || <AudioPlayer ref={mediaRef} src={url} entry={entry} tracks={tracks} onSelect={onSelect} onError={reportError} />}</div>
+                <div className={`absolute inset-0 ${failure ? "pt-24" : ""}`}>{failed || <AudioPlayer player={player} entry={entry} tracks={tracks} onSelect={onSelect} />}</div>
             </div>
         );
     }
 
     return (
-        <div className="fixed inset-0 flex items-center justify-center overflow-hidden bg-black">
+        <div className="mpv-video-page fixed inset-0 flex items-center justify-center overflow-hidden">
             <div className="flex h-full w-full flex-col">
                 {header}
                 <div className="relative min-h-0 flex-1">
                     {failed || (
                         <div className="h-full overflow-hidden">
-                            <VideoPlayer key={url} ref={mediaRef} src={url} path={entry.path} onOpenWith={onOpenWith} />
+                            <VideoPlayer player={player} />
                         </div>
                     )}
                 </div>

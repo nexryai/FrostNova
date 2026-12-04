@@ -898,13 +898,16 @@ name = "frostnova"
 version = "0.1.0"
 dependencies = [
  "bzip2",
+ "cc",
  "dirs 6.0.0",
  "flate2",
+ "glib",
  "landlock",
  "libc",
  "lzma-rust2",
  "md-5",
  "mime_guess",
+ "pkg-config",
  "rustix",
  "serde",
  "serde_json",
@@ -913,8 +916,8 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tempfile",
+ "tokio",
  "trash",
- "webkit2gtk",
  "zip",
  "zstd",
 ]

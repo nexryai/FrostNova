@@ -2,20 +2,20 @@
 // (https://github.com/nexryai/twilight-cloud): the same progress bar, round
 // controls and speed menu, laid out for music with the directory as a queue.
 import type React from "react";
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { IconMusic, IconPlayerPauseFilled, IconPlayerPlayFilled, IconPlayerSkipBackFilled, IconPlayerSkipForwardFilled, IconRepeat, IconRepeatOnce, IconSettings, IconVolume, IconVolumeOff } from "@tabler/icons-react";
 
 import { type Entry, formatSize } from "@/lib/api";
+import { formatTime, type Player } from "@/lib/player";
 
 type Repeat = "off" | "all" | "one";
 
 interface AudioPlayerProps {
-    src: string;
+    player: Player;
     entry: Entry;
     tracks: Entry[];
     onSelect: (entry: Entry) => void;
-    onError?: () => void;
 }
 
 /** A stable hue for the artwork of each track. */
@@ -27,31 +27,12 @@ function hueOf(name: string) {
     return Math.abs(hash) % 360;
 }
 
-const formatTime = (time: number) => {
-    if (!Number.isFinite(time)) return "0:00";
-    const hours = Math.floor(time / 3600);
-    const minutes = Math.floor((time % 3600) / 60);
-    const seconds = Math.floor(time % 60);
-    if (hours > 0) {
-        return `${hours}:${minutes.toString().padStart(2, "0")}:${seconds.toString().padStart(2, "0")}`;
-    }
-    return `${minutes}:${seconds.toString().padStart(2, "0")}`;
-};
-
-const AudioPlayer = forwardRef<HTMLMediaElement, AudioPlayerProps>(({ src, entry, tracks, onSelect, onError }, ref) => {
-    const audioRef = useRef<HTMLAudioElement>(null);
-    const [isPlaying, setIsPlaying] = useState(false);
-    const [currentTime, setCurrentTime] = useState(0);
-    const [duration, setDuration] = useState(0);
-    const [volume, setVolume] = useState(1);
-    const [isMuted, setIsMuted] = useState(false);
-    const [playbackRate, setPlaybackRate] = useState(1);
-    const [showSpeedMenu, setShowSpeedMenu] = useState(false);
-    const [buffered, setBuffered] = useState(0);
+export default function AudioPlayer({ player, entry, tracks, onSelect }: AudioPlayerProps) {
     const [repeat, setRepeat] = useState<Repeat>("off");
-
-    useImperativeHandle<HTMLMediaElement | null, HTMLMediaElement | null>(ref, () => audioRef.current, []);
-
+    const [showSpeedMenu, setShowSpeedMenu] = useState(false);
+    const { time: currentTime, duration, speed: playbackRate, muted: isMuted } = player;
+    const volume = player.volume / 100;
+    const isPlaying = !player.paused && !player.ended;
     const index = tracks.findIndex((track) => track.path === entry.path);
     const previous = index > 0 ? tracks[index - 1] : undefined;
     const next = index >= 0 && index < tracks.length - 1 ? tracks[index + 1] : repeat === "all" && tracks.length > 1 ? tracks[0] : undefined;
@@ -59,91 +40,32 @@ const AudioPlayer = forwardRef<HTMLMediaElement, AudioPlayerProps>(({ src, entry
     const format = entry.name.includes(".") ? entry.name.slice(entry.name.lastIndexOf(".") + 1).toUpperCase() : entry.mime.replace(/^audio\//, "");
     const hue = hueOf(entry.name);
 
+    const handledEnd = useRef(false);
     useEffect(() => {
-        const audio = audioRef.current;
-        if (!audio) return;
-
-        const handlePlay = () => setIsPlaying(true);
-        const handlePause = () => setIsPlaying(false);
-        const handleTimeUpdate = () => setCurrentTime(audio.currentTime);
-        const handleDurationChange = () => setDuration(audio.duration);
-        const handleVolumeChange = () => {
-            setVolume(audio.volume);
-            setIsMuted(audio.muted);
-        };
-        const handleProgress = () => {
-            if (audio.buffered.length > 0) {
-                setBuffered(audio.buffered.end(audio.buffered.length - 1));
-            }
-        };
-
-        audio.addEventListener("play", handlePlay);
-        audio.addEventListener("pause", handlePause);
-        audio.addEventListener("timeupdate", handleTimeUpdate);
-        audio.addEventListener("durationchange", handleDurationChange);
-        audio.addEventListener("volumechange", handleVolumeChange);
-        audio.addEventListener("progress", handleProgress);
-
-        return () => {
-            audio.removeEventListener("play", handlePlay);
-            audio.removeEventListener("pause", handlePause);
-            audio.removeEventListener("timeupdate", handleTimeUpdate);
-            audio.removeEventListener("durationchange", handleDurationChange);
-            audio.removeEventListener("volumechange", handleVolumeChange);
-            audio.removeEventListener("progress", handleProgress);
-        };
-    }, []);
-
-    // A new track starts at the chosen speed.
-    // biome-ignore lint/correctness/useExhaustiveDependencies: Switching sources can reset the element's playback rate.
-    useEffect(() => {
-        const audio = audioRef.current;
-        if (audio) audio.playbackRate = playbackRate;
-    }, [src, playbackRate]);
-
-    const togglePlay = () => {
-        const audio = audioRef.current;
-        if (!audio) return;
-        if (audio.paused) {
-            audio.play();
-        } else {
-            audio.pause();
+        if (!player.ended) {
+            handledEnd.current = false;
+            return;
         }
-    };
-
-    const handleSeek = (e: React.MouseEvent<HTMLDivElement>) => {
-        const audio = audioRef.current;
-        if (!audio || !Number.isFinite(audio.duration)) return;
+        if (handledEnd.current) return;
+        handledEnd.current = true;
+        if (repeat === "one" || next?.path === entry.path) void player.play();
+        else if (next) onSelect(next);
+    }, [player, repeat, next, onSelect, entry.path]);
+    const togglePlay = () => void player.toggle();
+    const toggleMute = () => void player.control({ type: "mute", value: !isMuted });
+    const fraction = (e: React.MouseEvent<HTMLDivElement>) => {
         const rect = e.currentTarget.getBoundingClientRect();
-        const pos = (e.clientX - rect.left) / rect.width;
-        audio.currentTime = pos * audio.duration;
+        return Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
     };
-
+    const handleSeek = (e: React.MouseEvent<HTMLDivElement>) => void player.seek(fraction(e) * duration);
     const handleVolumeChange = (e: React.MouseEvent<HTMLDivElement>) => {
-        const audio = audioRef.current;
-        if (!audio) return;
-        const rect = e.currentTarget.getBoundingClientRect();
-        const pos = (e.clientX - rect.left) / rect.width;
-        audio.volume = Math.max(0, Math.min(1, pos));
-        if (audio.volume > 0) audio.muted = false;
+        void player.control({ type: "volume", value: fraction(e) * 100 });
+        if (isMuted) toggleMute();
     };
-
-    const toggleMute = () => {
-        const audio = audioRef.current;
-        if (!audio) return;
-        audio.muted = !audio.muted;
-    };
-
     const skipBack = () => {
-        const audio = audioRef.current;
-        // Like most players, the first press restarts the current track.
-        if (audio && (audio.currentTime > 3 || !previous)) {
-            audio.currentTime = 0;
-        } else if (previous) {
-            onSelect(previous);
-        }
+        if (currentTime > 3 || !previous) void player.seek(0);
+        else onSelect(previous);
     };
-
     const speedOptions = [0.5, 0.75, 1, 1.25, 1.5, 2];
     const progress = duration > 0 ? (currentTime / duration) * 100 : 0;
     const RepeatIcon = repeat === "one" ? IconRepeatOnce : IconRepeat;
@@ -155,17 +77,6 @@ const AudioPlayer = forwardRef<HTMLMediaElement, AudioPlayerProps>(({ src, entry
             <div
                 className={`pointer-events-none absolute -right-1/4 -bottom-1/4 size-[70%] animate-[ambient-drift_24s_ease-in-out_infinite_reverse] rounded-full opacity-40 blur-[120px] transition-opacity duration-1000 ${isPlaying ? "" : "opacity-20 [animation-play-state:paused]"}`}
                 style={{ background: `oklch(0.6 0.18 ${hue})` }}
-            />
-
-            <audio
-                ref={audioRef}
-                src={src}
-                autoPlay
-                loop={repeat === "one"}
-                onError={onError}
-                onEnded={() => {
-                    if (next) onSelect(next);
-                }}
             />
 
             <div className="relative z-10 flex min-w-0 flex-1 flex-col items-center justify-center gap-7 px-8 pt-28 pb-10">
@@ -192,13 +103,6 @@ const AudioPlayer = forwardRef<HTMLMediaElement, AudioPlayerProps>(({ src, entry
                 {/* Progress Bar */}
                 <div className="w-full max-w-xl">
                     <div className="group/progress relative h-1.5 cursor-pointer rounded-full bg-white/20" onClick={handleSeek}>
-                        {/* Buffered */}
-                        <div
-                            className="absolute h-full rounded-full bg-white/30"
-                            style={{
-                                width: `${duration > 0 ? (buffered / duration) * 100 : 0}%`,
-                            }}
-                        />
                         {/* Progress */}
                         <div className="absolute h-full rounded-full bg-white" style={{ width: `${progress}%` }} />
                         {/* Thumb */}
@@ -244,7 +148,7 @@ const AudioPlayer = forwardRef<HTMLMediaElement, AudioPlayerProps>(({ src, entry
                                         type="button"
                                         key={speed}
                                         onClick={() => {
-                                            setPlaybackRate(speed);
+                                            void player.control({ type: "speed", value: speed });
                                             setShowSpeedMenu(false);
                                         }}
                                         className={`block w-full px-4 py-2 text-left text-sm transition-colors hover:bg-white/10 ${playbackRate === speed ? "font-bold text-white" : "text-gray-200"}`}
@@ -287,7 +191,4 @@ const AudioPlayer = forwardRef<HTMLMediaElement, AudioPlayerProps>(({ src, entry
             )}
         </div>
     );
-});
-
-AudioPlayer.displayName = "AudioPlayer";
-export default AudioPlayer;
+}
