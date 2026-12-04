@@ -133,7 +133,7 @@ export default function MediaPage({ entry, tracks, onSelect, onClose, onTrash, o
                 <div className="relative min-h-0 flex-1">
                     {failed || (
                         <div className="h-full overflow-hidden">
-                            <VideoPlayer key={url} ref={mediaRef} src={url} path={entry.path} onError={reportError} />
+                            <VideoPlayer key={url} ref={mediaRef} src={url} path={entry.path} onOpenWith={onOpenWith} />
                         </div>
                     )}
                 </div>

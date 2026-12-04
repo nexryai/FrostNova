@@ -12,10 +12,11 @@ import { api, errorMessage } from "@/lib/api";
 interface VideoPlayerProps {
     src: string;
     path: string;
-    onError?: () => void;
+    onOpenWith: () => void;
 }
 
 const AMBIENT_INTERVAL_MS = 500;
+const SLOW_START_MS = 12_000;
 
 // WebKitGTK exposes the HTML audioTracks API, which is not in TypeScript's DOM library.
 interface AudioTrack {
@@ -29,7 +30,7 @@ function audioTracks(video: HTMLVideoElement | null) {
     return (video as (HTMLVideoElement & { audioTracks?: TrackList }) | null)?.audioTracks;
 }
 
-const VideoPlayer = forwardRef<HTMLMediaElement, VideoPlayerProps>(({ src, path, onError }, ref) => {
+const VideoPlayer = forwardRef<HTMLMediaElement, VideoPlayerProps>(({ src, path, onOpenWith }, ref) => {
     const videoRef = useRef<HTMLVideoElement>(null);
     const ambientRef = useRef<HTMLCanvasElement>(null);
     const previousAmbientRef = useRef<HTMLCanvasElement>(null);
@@ -50,14 +51,26 @@ const VideoPlayer = forwardRef<HTMLMediaElement, VideoPlayerProps>(({ src, path,
     const [chapters, setChapters] = useState<Awaited<ReturnType<typeof api.videoChapters>>>([]);
     const [chapterError, setChapterError] = useState<string | null>(null);
     const [starting, setStarting] = useState(true);
+    const [hasMetadata, setHasMetadata] = useState(false);
+    const [slowStart, setSlowStart] = useState(false);
+    const [mediaError, setMediaError] = useState<string | null>(null);
     const [playError, setPlayError] = useState<string | null>(null);
+    const [hasPgs, setHasPgs] = useState(false);
+    const troubleshoot = (starting && slowStart) || mediaError !== null;
 
     const startPlayback = useCallback(() => {
         const video = videoRef.current;
         if (!video) return;
         setPlayError(null);
+        setMediaError(null);
+        setStarting(true);
+        setSlowStart(false);
+        if (video.error) {
+            setHasMetadata(false);
+            video.load();
+        }
         void video.play().catch((error) => {
-            if (videoRef.current !== video || error.name === "AbortError") return;
+            if (videoRef.current !== video || video.error || error.name === "AbortError") return;
             setPlayError(error.name === "NotAllowedError" ? "Press Play to start the video." : errorMessage(error));
             setStarting(false);
         });
@@ -65,6 +78,27 @@ const VideoPlayer = forwardRef<HTMLMediaElement, VideoPlayerProps>(({ src, path,
 
     // Request playback even when WebKit has not finished its metadata preload.
     useEffect(startPlayback, [startPlayback]);
+
+    useEffect(() => {
+        if (!starting) return;
+        const timer = window.setTimeout(() => setSlowStart(true), SLOW_START_MS);
+        return () => window.clearTimeout(timer);
+    }, [starting]);
+
+    useEffect(() => {
+        if (!troubleshoot || !path.toLowerCase().endsWith(".mkv")) return;
+        let active = true;
+        // WebKit's GStreamer text sink can reject PGS and halt the entire MKV.
+        void api.fileProperties(path).then(
+            ({ media }) => {
+                if (active) setHasPgs(media?.streams.some((stream) => stream.codec_name === "hdmv_pgs_subtitle") ?? false);
+            },
+            () => {},
+        );
+        return () => {
+            active = false;
+        };
+    }, [path, troubleshoot]);
 
     useEffect(() => {
         if (!path.toLowerCase().endsWith(".mkv")) return;
@@ -149,7 +183,7 @@ const VideoPlayer = forwardRef<HTMLMediaElement, VideoPlayerProps>(({ src, path,
         const video = videoRef.current;
         if (!video) return;
 
-        const handlePlay = () => setIsPlaying(true);
+        const handlePlaying = () => setIsPlaying(true);
         const handlePause = () => setIsPlaying(false);
         const handleTimeUpdate = () => setCurrentTime(video.currentTime);
         const handleDurationChange = () => setDuration(video.duration);
@@ -163,7 +197,7 @@ const VideoPlayer = forwardRef<HTMLMediaElement, VideoPlayerProps>(({ src, path,
             }
         };
 
-        video.addEventListener("play", handlePlay);
+        video.addEventListener("playing", handlePlaying);
         video.addEventListener("pause", handlePause);
         video.addEventListener("timeupdate", handleTimeUpdate);
         video.addEventListener("durationchange", handleDurationChange);
@@ -171,7 +205,7 @@ const VideoPlayer = forwardRef<HTMLMediaElement, VideoPlayerProps>(({ src, path,
         video.addEventListener("progress", handleProgress);
 
         return () => {
-            video.removeEventListener("play", handlePlay);
+            video.removeEventListener("playing", handlePlaying);
             video.removeEventListener("pause", handlePause);
             video.removeEventListener("timeupdate", handleTimeUpdate);
             video.removeEventListener("durationchange", handleDurationChange);
@@ -205,7 +239,7 @@ const VideoPlayer = forwardRef<HTMLMediaElement, VideoPlayerProps>(({ src, path,
     const togglePlay = () => {
         const video = videoRef.current;
         if (!video) return;
-        if (video.paused) {
+        if (video.paused || video.error) {
             startPlayback();
         } else {
             video.pause();
@@ -316,23 +350,44 @@ const VideoPlayer = forwardRef<HTMLMediaElement, VideoPlayerProps>(({ src, path,
                     ref={videoRef}
                     src={src}
                     preload="metadata"
+                    onLoadedMetadata={() => setHasMetadata(true)}
                     onPlaying={() => {
                         setStarting(false);
+                        setSlowStart(false);
                         setPlayError(null);
                     }}
-                    onPause={() => setStarting(false)}
+                    onPause={() => {
+                        setStarting(false);
+                        setSlowStart(false);
+                    }}
                     playsInline
                     className={`max-h-full max-w-full cursor-pointer object-contain ${!isFullWidth ? "rounded-lg" : ""}`}
                     onClick={togglePlay}
-                    onError={onError}
+                    onError={(event) => {
+                        const error = event.currentTarget.error;
+                        if (!error || error.code === error.MEDIA_ERR_ABORTED) return;
+                        setMediaError(error.message || `Media error ${error.code}`);
+                        setStarting(false);
+                        setIsPlaying(false);
+                    }}
                 />
-                {(starting || playError) && (
-                    <div className="absolute rounded-lg bg-black/80 px-4 py-3 text-center text-sm text-white" role="status">
-                        {playError || (duration > 0 ? "Waiting for video playback…" : "Reading video information…")}
-                        {playError && (
-                            <button type="button" onClick={startPlayback} className="ml-3 underline">
-                                Play
-                            </button>
+                {(starting || playError || mediaError) && (
+                    <div className="absolute mx-4 max-w-md rounded-lg bg-black/80 px-4 py-3 text-center text-sm text-white">
+                        <div role="status">
+                            {mediaError ? `This video could not be played. ${mediaError}` : playError || (slowStart ? "The video is taking longer than expected to start." : hasMetadata ? "Waiting for video playback…" : "Reading video information…")}
+                            {troubleshoot && hasPgs && <p className="mt-2">This MKV contains Blu-ray PGS subtitles, which can prevent WebKitGTK from playing the video.</p>}
+                        </div>
+                        {(troubleshoot || playError) && (
+                            <div className="mt-2 flex justify-center gap-4">
+                                {(mediaError || playError) && (
+                                    <button type="button" onClick={startPlayback} className="underline">
+                                        Retry
+                                    </button>
+                                )}
+                                <button type="button" onClick={onOpenWith} className="underline">
+                                    Open with another player
+                                </button>
+                            </div>
                         )}
                     </div>
                 )}
