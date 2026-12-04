@@ -25,16 +25,18 @@ pub struct Launcher(Arc<Mutex<BufReader<UnixStream>>>);
 
 impl Launcher {
     /// Forks the helper. Call this before any other thread starts.
-    pub fn spawn() -> io::Result<Self> {
+    pub fn spawn() -> io::Result<(Self, crate::polkit::Ui)> {
         let (caller, helper) = UnixStream::pair()?;
+        let (auth_ui, agent) = crate::polkit::channel()?;
         match unsafe { libc::fork() } {
             -1 => Err(io::Error::last_os_error()),
             0 => {
                 drop(caller);
-                serve(helper);
+                drop(auth_ui);
+                serve(helper, agent);
                 unsafe { libc::_exit(0) }
             }
-            _ => Ok(Self(Arc::new(Mutex::new(BufReader::new(caller))))),
+            _ => Ok((Self(Arc::new(Mutex::new(BufReader::new(caller)))), auth_ui)),
         }
     }
 
@@ -115,7 +117,7 @@ fn field(input: &mut impl BufRead) -> Option<Vec<u8>> {
     (value.pop() == Some(0)).then_some(value)
 }
 
-fn serve(input: UnixStream) {
+fn serve(input: UnixStream, mut agent: crate::polkit::Agent) {
     let mut input = BufReader::new(input);
     while let Some(kind) = field(&mut input) {
         match kind.as_slice() {
@@ -140,7 +142,7 @@ fn serve(input: UnixStream) {
                 };
                 if reply(
                     input.get_mut(),
-                    elevate(crate::storage::MODE, &[&action, &uuid], None),
+                    elevate(&mut agent, crate::storage::MODE, &[&action, &uuid], None),
                 )
                 .is_err()
                 {
@@ -156,6 +158,7 @@ fn serve(input: UnixStream) {
                 if reply(
                     input.get_mut(),
                     elevate(
+                        &mut agent,
                         crate::network_drives::MODE,
                         &[&action, &protocol, &source],
                         None,
@@ -173,6 +176,7 @@ fn serve(input: UnixStream) {
                     break;
                 };
                 let result = elevate(
+                    &mut agent,
                     crate::network_drives::MODE,
                     &[b"mount", b"cifs", &source, &account],
                     Some(&password),
@@ -190,7 +194,12 @@ fn reply(socket: &mut UnixStream, result: Result<(), String>) -> io::Result<()> 
     writeln!(socket, "{}", serde_json::to_string(&result)?)
 }
 
-fn elevate(mode: &str, arguments: &[&[u8]], password: Option<&[u8]>) -> Result<(), String> {
+fn elevate(
+    agent: &mut crate::polkit::Agent,
+    mode: &str,
+    arguments: &[&[u8]],
+    password: Option<&[u8]>,
+) -> Result<(), String> {
     let executable = std::env::current_exe()
         .and_then(std::fs::canonicalize)
         .map_err(|error| error.to_string())?;
@@ -205,29 +214,32 @@ fn elevate(mode: &str, arguments: &[&[u8]], password: Option<&[u8]>) -> Result<(
     } else {
         Stdio::null()
     };
-    let result = Command::new("/usr/bin/pkexec")
+    let operation = match (mode, arguments.first().copied()) {
+        (crate::storage::MODE, Some(b"unmount")) => "Unmount a storage volume",
+        (crate::storage::MODE, _) => "Mount a storage volume",
+        (_, Some(b"unmount")) => "Unmount a network drive",
+        _ => "Mount a network drive",
+    };
+    let mut command = Command::new("/usr/bin/pkexec");
+    command
         .arg("--disable-internal-agent")
-        .arg(executable)
+        .arg(&executable)
         .arg(mode)
         .args(arguments.iter().map(|value| OsStr::from_bytes(value)))
-        .stdin(stdin)
-        .output()
-        .map_err(|error| format!("Could not start pkexec: {error}"))?;
+        .stdin(stdin);
+    let result = agent.run(command, operation)?;
     if result.status.success() {
         return Ok(());
     }
     if result.status.code() == Some(126) {
-        return Err("Authentication cancelled".to_owned());
+        return Err("Authentication failed or was cancelled".to_owned());
     }
     let message = String::from_utf8_lossy(&result.stderr);
     if message.contains("No authentication agent found") {
-        return Err("No Polkit authentication agent is available in this desktop session. Start one and retry. On Fedora, install lxqt-policykit and run /usr/libexec/lxqt-policykit-agent as your desktop user.".to_owned());
+        return Err("Polkit did not reach FrostNova’s authentication agent".to_owned());
     }
     if message.trim().is_empty() {
-        return Err(
-            "Storage operation failed. Check that a Polkit authentication agent is running."
-                .to_owned(),
-        );
+        return Err("Storage operation failed".to_owned());
     }
     Err(message.trim().to_owned())
 }

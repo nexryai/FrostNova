@@ -5,6 +5,7 @@ import { createRoot } from "react-dom/client";
 import "@/index.css";
 
 import App from "@/App";
+import { PolkitDialog } from "@/components/polkit-dialog";
 import { SettingsProvider } from "@/components/settings-provider";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -25,6 +26,7 @@ createRoot(root).render(
         <SettingsProvider>
             <TooltipProvider delay={400}>
                 <App />
+                <PolkitDialog />
                 <Toaster position="bottom-right" />
             </TooltipProvider>
         </SettingsProvider>

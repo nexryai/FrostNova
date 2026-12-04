@@ -18,13 +18,21 @@ const STRICT_FLAGS: &[&str] = &[
 ];
 
 fn main() {
-    native_surface();
+    println!("cargo:rerun-if-changed=native");
+    native_code(
+        "frostnova_surface",
+        "native/player/surface.cpp",
+        &["webkit2gtk-4.1", "mpv", "epoxy", "egl"],
+    );
+    native_code(
+        "frostnova_polkit",
+        "native/polkit/agent.cpp",
+        &["polkit-agent-1"],
+    );
     tauri_build::build()
 }
 
-/// Builds the libmpv video surface with clang.
-fn native_surface() {
-    println!("cargo:rerun-if-changed=native");
+fn native_code(name: &str, source: &str, packages: &[&str]) {
     let mut build = cc::Build::new();
     // Optimize even in development builds, which _FORTIFY_SOURCE requires.
     build
@@ -35,13 +43,13 @@ fn native_surface() {
     let compiler = build.get_compiler();
     assert!(
         compiler.is_like_clang(),
-        "The native surface must be built with clang; set CXX=clang++ ({} is not clang)",
+        "Native code must be built with clang; set CXX=clang++ ({} is not clang)",
         compiler.path().display()
     );
     // System include paths keep third-party headers out of -Werror. The
     // compiler's own directories stay last so that `#include_next` works.
     let mut includes = BTreeSet::new();
-    for package in ["webkit2gtk-4.1", "mpv", "epoxy", "egl"] {
+    for package in packages {
         let library = pkg_config::probe_library(package)
             .unwrap_or_else(|error| panic!("{package} is required: {error}"));
         includes.extend(library.include_paths);
@@ -59,9 +67,7 @@ fn native_surface() {
     for flag in STRICT_FLAGS {
         build.flag(flag);
     }
-    build
-        .file("native/player/surface.cpp")
-        .compile("frostnova_surface");
+    build.file(source).compile(name);
 }
 
 /// Debian's multiarch include directory, such as `/usr/include/x86_64-linux-gnu`.

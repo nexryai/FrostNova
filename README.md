@@ -84,7 +84,7 @@ Applications that use the desktop MIME association, including `xdg-open .`,
 can then open directories in FrostNova.
 
 The host needs Linux 6.7 or later with Landlock enabled, WebKitGTK 4.1,
-GTK 3 and libmpv (`libmpv.so.2`). The players decode audio and video with
+GTK 3, the Polkit agent library and libmpv (`libmpv.so.2`). The players decode audio and video with
 libmpv, so playback supports the formats your FFmpeg build decodes.
 
 ## Shortcuts
@@ -146,20 +146,14 @@ GVfs. Install the release binary in a root-owned directory, for example:
 sudo install -o root -g root -m 0755 out/frostnova /usr/local/bin/frostnova
 ```
 
-Run `frostnova` as your normal user. A running Polkit authentication agent and
-`pkexec` are needed to authorize the storage helper. If `pkexec` reports
-`No authentication agent found`, start a graphical Polkit agent in the same
-desktop session. On Fedora, for example:
-
-```sh
-sudo dnf install lxqt-policykit
-/usr/libexec/lxqt-policykit-agent &
-```
-
-Start the agent as your desktop user from a terminal inside the compositor
-session, then retry the mount. To start it automatically on login, add
-`exec /usr/libexec/lxqt-policykit-agent` to the Sway configuration or
-`exec-once = /usr/libexec/lxqt-policykit-agent` to the Hyprland configuration.
+Run `frostnova` as your normal user. Mounting requires the system Polkit
+service and `/usr/bin/pkexec`. When Polkit asks for administrator
+authentication, FrostNova shows its own dialog. The built-in agent is
+registered only for the process that launches FrostNova's mount helpers; it
+does not handle authentication for other applications. It can coexist with a
+desktop agent, but does not require one. The conversation design was informed
+by [Soteria](https://github.com/imvaskel/soteria); FrostNova uses
+`libpolkit-agent` for the Polkit and PAM conversation.
 
 Supported kernel filesystems include FAT, exFAT, NTFS
 (via `ntfs3`), ext2/3/4, Btrfs, XFS, ISO 9660 and UDF. Filesystems with Unix

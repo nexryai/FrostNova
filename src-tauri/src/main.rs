@@ -9,6 +9,7 @@ mod launcher;
 mod network_drives;
 mod pdf;
 mod player;
+mod polkit;
 mod progress;
 mod properties;
 mod sandbox;
@@ -81,7 +82,7 @@ fn main() -> ExitCode {
     }
 
     // Fork the helper while the process still has a single thread.
-    let launcher = match launcher::Launcher::spawn() {
+    let (launcher, auth_ui) = match launcher::Launcher::spawn() {
         Ok(launcher) => launcher,
         Err(error) => {
             eprintln!("FrostNova could not start its launcher: {error}");
@@ -100,10 +101,12 @@ fn main() -> ExitCode {
     tauri::Builder::default()
         .manage(files::Launch::new(requested))
         .manage(launcher)
+        .manage(auth_ui)
         .invoke_handler(tauri::generate_handler![
             allow_photo,
             clipboard::copy_files,
             clipboard::clear_file_clipboard,
+            polkit::polkit_reply,
             desktop::is_default_file_manager,
             desktop::set_default_file_manager,
             files::launch,
@@ -147,6 +150,7 @@ fn main() -> ExitCode {
                     .on_navigation(allowed)
                     .build()?;
             window.with_webview(player::attach)?;
+            app.state::<polkit::Ui>().start(app.handle().clone());
             Ok(())
         })
         .run(tauri::generate_context!())
