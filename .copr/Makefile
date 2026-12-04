@@ -12,7 +12,7 @@ specfile := $(if $(wildcard $(spec)/packaging/frostnova.spec),$(spec)/packaging/
 srpm:
 	test -n "$(outdir)"
 	test -f "$(specfile)"
-	dnf -y install rpm-build rpmdevtools
+	dnf -y --setopt=install_weak_deps=False install rpm-build git-core gzip
 	set -euo pipefail; \
 	name=$$(sed -n 's/^Name:[[:space:]]*//p' "$(specfile)"); \
 	commit=$$(git -C "$(ROOT)" rev-parse --short=12 HEAD); \
