@@ -37,6 +37,17 @@ RUN clang-format-19 --dry-run --Werror src-tauri/native/include/frostnova/player
         -std=c++20 $(pkg-config --cflags-only-I polkit-agent-1 | sed 's/-I/-isystem /g') \
     && touch /native-lint.ok
 
+FROM toolchain AS test
+WORKDIR /app
+COPY Cargo.toml Cargo.lock ./
+COPY .cargo/ .cargo/
+COPY assets/me.nexryai.frostnova.desktop assets/
+COPY src-tauri/ src-tauri/
+COPY --from=frontend /app/dist/ dist/
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/app/target \
+    cargo test --locked --workspace -j 4
+
 FROM toolchain AS build
 WORKDIR /app
 COPY --from=native-lint /native-lint.ok /tmp/
