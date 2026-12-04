@@ -76,5 +76,5 @@ cargo test --locked --workspace
 %{_datadir}/icons/hicolor/scalable/apps/me.nexryai.frostnova.svg
 
 %changelog
-* Thu Dec 04 2026 nexryai <nexryai@sda1.net> - 0.1.0-1
+* Fri Dec 04 2026 nexryai <nexryai@sda1.net> - 0.1.0-1
 - Initial Fedora Copr package
