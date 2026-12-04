@@ -1017,6 +1017,10 @@ function BrowserTab({
                     }}
                     onClose={() => setViewer(null)}
                     onTrash={() => setTrashTarget([viewer])}
+                    onOpenWith={() => {
+                        setOpenWithTarget(viewer);
+                        setViewer(null);
+                    }}
                 />
                 {dialogs}
             </>

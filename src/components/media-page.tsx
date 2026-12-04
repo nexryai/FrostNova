@@ -2,7 +2,7 @@
 // (https://github.com/nexryai/twilight-cloud).
 import { useEffect, useRef, useState } from "react";
 
-import { IconAlertTriangle, IconCalendarEvent, IconFileInfo, IconFolder, IconPlaylist, IconTrashX, IconX } from "@tabler/icons-react";
+import { IconAlertTriangle, IconCalendarEvent, IconExternalLink, IconFileInfo, IconFolder, IconPlaylist, IconTrashX, IconX } from "@tabler/icons-react";
 
 import AudioPlayer from "@/components/audio-player";
 import VideoPlayer from "@/components/video-player";
@@ -15,9 +15,10 @@ interface MediaPageProps {
     onSelect: (entry: Entry) => void;
     onClose: () => void;
     onTrash: () => void;
+    onOpenWith: () => void;
 }
 
-export default function MediaPage({ entry, tracks, onSelect, onClose, onTrash }: MediaPageProps) {
+export default function MediaPage({ entry, tracks, onSelect, onClose, onTrash, onOpenWith }: MediaPageProps) {
     const [error, setError] = useState<{ path: string; message: string } | null>(null);
     const mediaRef = useRef<HTMLMediaElement | null>(null);
     const url = mediaUrl(entry.path);
@@ -89,6 +90,11 @@ export default function MediaPage({ entry, tracks, onSelect, onClose, onTrash }:
                 </div>
             )}
             <div className="flex items-center gap-4">
+                {!audio && (
+                    <button type="button" title="Open with another player" aria-label="Open with another player" onClick={onOpenWith} className="cursor-pointer rounded-full border border-white/10 bg-black/20 px-6 py-3 text-white hover:bg-white/20">
+                        <IconExternalLink size={20} />
+                    </button>
+                )}
                 <div className="flex items-center overflow-hidden rounded-full border border-white/10 bg-black/20 text-white">
                     <button type="button" title="Move to Trash" onClick={onTrash} className="flex cursor-pointer items-center gap-2 px-6 py-3 transition-colors hover:bg-white/20">
                         <IconTrashX size={20} />

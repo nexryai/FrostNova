@@ -3,7 +3,7 @@
 // so the video element loads the file directly instead of through Shaka
 // Player, and the thumbnail capture for uploads is left out.
 import type React from "react";
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 
 import { IconMaximize, IconPictureInPicture, IconPlayerPause, IconPlayerPlay, IconSettings, IconVolume, IconVolumeOff } from "@tabler/icons-react";
 
@@ -49,6 +49,22 @@ const VideoPlayer = forwardRef<HTMLMediaElement, VideoPlayerProps>(({ src, path,
     const [tracks, setTracks] = useState<{ id: string; name: string; enabled: boolean }[]>([]);
     const [chapters, setChapters] = useState<Awaited<ReturnType<typeof api.videoChapters>>>([]);
     const [chapterError, setChapterError] = useState<string | null>(null);
+    const [starting, setStarting] = useState(true);
+    const [playError, setPlayError] = useState<string | null>(null);
+
+    const startPlayback = useCallback(() => {
+        const video = videoRef.current;
+        if (!video) return;
+        setPlayError(null);
+        void video.play().catch((error) => {
+            if (videoRef.current !== video || error.name === "AbortError") return;
+            setPlayError(error.name === "NotAllowedError" ? "Press Play to start the video." : errorMessage(error));
+            setStarting(false);
+        });
+    }, []);
+
+    // Request playback even when WebKit has not finished its metadata preload.
+    useEffect(startPlayback, [startPlayback]);
 
     useEffect(() => {
         if (!path.toLowerCase().endsWith(".mkv")) return;
@@ -190,7 +206,7 @@ const VideoPlayer = forwardRef<HTMLMediaElement, VideoPlayerProps>(({ src, path,
         const video = videoRef.current;
         if (!video) return;
         if (video.paused) {
-            video.play();
+            startPlayback();
         } else {
             video.pause();
         }
@@ -300,14 +316,26 @@ const VideoPlayer = forwardRef<HTMLMediaElement, VideoPlayerProps>(({ src, path,
                     ref={videoRef}
                     src={src}
                     preload="metadata"
-                    onLoadedMetadata={(event) => {
-                        void event.currentTarget.play().catch(() => {});
+                    onPlaying={() => {
+                        setStarting(false);
+                        setPlayError(null);
                     }}
+                    onPause={() => setStarting(false)}
                     playsInline
                     className={`max-h-full max-w-full cursor-pointer object-contain ${!isFullWidth ? "rounded-lg" : ""}`}
                     onClick={togglePlay}
                     onError={onError}
                 />
+                {(starting || playError) && (
+                    <div className="absolute rounded-lg bg-black/80 px-4 py-3 text-center text-sm text-white" role="status">
+                        {playError || (duration > 0 ? "Waiting for video playback…" : "Reading video information…")}
+                        {playError && (
+                            <button type="button" onClick={startPlayback} className="ml-3 underline">
+                                Play
+                            </button>
+                        )}
+                    </div>
+                )}
             </div>
             {/* Custom Controls */}
             <div className={`fixed right-0 bottom-0 left-0 z-20 bg-linear-to-t from-black/90 via-black/60 to-transparent p-4 transition-opacity duration-300 ${showControls || showSpeedMenu ? "opacity-100" : "opacity-0"}`}>
@@ -398,7 +426,7 @@ const VideoPlayer = forwardRef<HTMLMediaElement, VideoPlayerProps>(({ src, path,
                                                             if (!video) return;
                                                             const ended = video.ended;
                                                             video.currentTime = chapter.start;
-                                                            if (ended) void video.play().catch(() => {});
+                                                            if (ended) startPlayback();
                                                             setShowSpeedMenu(false);
                                                         }}
                                                     >
