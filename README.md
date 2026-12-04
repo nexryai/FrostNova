@@ -86,9 +86,10 @@ libmpv, so playback supports the formats your FFmpeg build decodes.
 | Ctrl+T / Ctrl+W | Open a tab / close the current tab (the window if it is the last tab) |
 | Esc | Leave theater mode or fullscreen, close the viewer, clear the filter, or cancel a drag |
 
-The video player's settings (gear icon) select the audio track and playback
-speed. For MKV files with chapters, select a chapter to seek to its start.
-libmpv reads the tracks and chapters.
+The video player's settings (gear icon) select the audio track, chapter and
+playback speed. In videos with chapters, the seek bar marks where each chapter
+starts: hover over it to see the chapter at that point, and click a mark to
+seek to the start of its chapter. libmpv reads the tracks and chapters.
 
 The video player has two ways to fill the screen. **Theater mode** (T) makes the
 window fullscreen and keeps the page around the video with its ambient light.
