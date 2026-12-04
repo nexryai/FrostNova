@@ -145,6 +145,8 @@ export interface FileProperties {
 }
 
 export const api = {
+    copyFiles: (paths: string[], cut: boolean, id: string) => invoke<void>("copy_files", { paths, cut, id }),
+    clearFileClipboard: (id: string) => invoke<void>("clear_file_clipboard", { id }),
     storageVolumes: () => invoke<StorageVolume[]>("storage_volumes"),
     storageMount: (uuid: string, unmount: boolean) => invoke<void>("storage_mount", { uuid, unmount }),
     networkDrives: () => invoke<NetworkDriveStatus[]>("network_drives"),

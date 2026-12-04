@@ -19,6 +19,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 glib = "0.22"
+gtk = "0.19"
 tokio = { version = "1", features = ["sync"] }
 bzip2 = "0.6"
 dirs = "6"

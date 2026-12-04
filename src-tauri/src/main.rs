@@ -2,6 +2,7 @@ mod apps;
 mod archive;
 mod archive_name;
 mod checksums;
+mod clipboard;
 mod files;
 mod launcher;
 mod network_drives;
@@ -100,6 +101,8 @@ fn main() -> ExitCode {
         .manage(launcher)
         .invoke_handler(tauri::generate_handler![
             allow_photo,
+            clipboard::copy_files,
+            clipboard::clear_file_clipboard,
             files::launch,
             files::places,
             files::list_directory,

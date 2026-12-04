@@ -30,6 +30,7 @@ import {
     IconTrashX,
     IconX,
 } from "@tabler/icons-react";
+import { listen } from "@tauri-apps/api/event";
 import { type DragDropEvent, getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { toast } from "sonner";
@@ -104,7 +105,7 @@ function IconButton({ label, onClick, disabled, pressed, children }: { label: st
     );
 }
 
-type Clipboard = { paths: string[]; cut: boolean } | null;
+type Clipboard = { paths: string[]; cut: boolean; id: string } | null;
 type Tab = { id: number; launch: Launch; path: string };
 type EditorClose = { id: number; target: "tab" | "window" };
 
@@ -113,6 +114,12 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
     const [active, setActive] = useState(0);
     const nextId = useRef(1);
     const [clipboard, setClipboard] = useState<Clipboard>(null);
+    useEffect(() => {
+        const subscription = listen<string>("file-clipboard-lost", ({ payload }) => setClipboard((current) => (current?.id === payload ? null : current)));
+        return () => {
+            void subscription.then((unlisten) => unlisten());
+        };
+    }, []);
     const dirtyTabs = useRef(new Set<number>());
     const [editorClose, setEditorClose] = useState<EditorClose | null>(null);
     const cancelEditorClose = useCallback(() => setEditorClose(null), []);
@@ -368,8 +375,8 @@ function BrowserTab({
                 toast.error(cut ? "Some items were not moved" : "Some items were not copied", {
                     description: failures.join("\n"),
                 });
-            } else if (clearClipboard) {
-                setClipboard(null);
+            } else if (clearClipboard && clipboard) {
+                await api.clearFileClipboard(clipboard.id);
                 setNotice(null);
             }
         } catch (error) {
@@ -451,10 +458,18 @@ function BrowserTab({
         }
     };
 
-    const stage = (cut: boolean) => {
+    const stage = async (cut: boolean) => {
         if (!selectedEntries.length || busy || inTrash) return;
-        setClipboard({ paths: selectedEntries.map((entry) => entry.path), cut });
-        setNotice(`Ready to ${cut ? "move" : "copy"} ${selectedEntries.length} items`);
+        const paths = selectedEntries.map((entry) => entry.path);
+        const id = crypto.randomUUID();
+        setClipboard({ paths, cut, id });
+        try {
+            await api.copyFiles(paths, cut, id);
+            setNotice(`Ready to ${cut ? "move" : "copy"} ${paths.length} items`);
+        } catch (error) {
+            setClipboard(null);
+            toast.error(errorMessage(error));
+        }
     };
 
     const paste = () => {
@@ -500,7 +515,7 @@ function BrowserTab({
             const next = viewer.kind === "video" ? undefined : [...list.slice(index + 1), ...list.slice(0, Math.max(0, index)).reverse()].find((item) => !removed.has(item.path));
             setViewer(next ?? null);
         }
-        if (clipboard?.paths.some((path) => removed.has(path))) setClipboard(null);
+        if (clipboard?.paths.some((path) => removed.has(path))) await api.clearFileClipboard(clipboard.id);
         void reload();
     };
 
@@ -653,8 +668,10 @@ function BrowserTab({
             event.preventDefault();
             if (!inTrash) setNameRequest({ mode: "new" });
         } else if (ctrl && key === "c") {
+            event.preventDefault();
             stage(false);
         } else if (ctrl && key === "x") {
+            event.preventDefault();
             stage(true);
         } else if (ctrl && key === "v") {
             paste();
