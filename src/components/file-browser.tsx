@@ -21,6 +21,7 @@ import {
     IconPencil,
     IconPlus,
     IconRefresh,
+    IconRestore,
     IconScissors,
     IconSettings,
     IconSnowflake,
@@ -48,11 +49,12 @@ import { ContextMenu, ContextMenuCheckboxItem, ContextMenuContent, ContextMenuIt
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Input } from "@/components/ui/input";
+import { Progress } from "@/components/ui/progress";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { api, baseName, type Entry, errorMessage, formatSize, type Launch, type Listing, type Place, type TextFile } from "@/lib/api";
+import { api, baseName, type Entry, errorMessage, formatSize, type Launch, type Listing, type Progress as OperationProgress, type Place, type TextFile, TRASH } from "@/lib/api";
 import { downloadGroups } from "@/lib/download-groups";
 import { cn } from "@/lib/utils";
 
@@ -80,6 +82,17 @@ function parentOf(path: string) {
 function dropPathAt(x: number, y: number) {
     const element = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-drop-path]");
     return element?.dataset.dropPath ?? null;
+}
+
+function operationPercent(progress: OperationProgress) {
+    const [done, total] = progress.totalBytes > 0 ? [progress.doneBytes, progress.totalBytes] : [progress.doneItems, progress.totalItems];
+    return total > 0 ? Math.min(100, (100 * done) / total) : 0;
+}
+
+function operationStatus(progress: OperationProgress) {
+    const items = `${progress.doneItems} / ${progress.totalItems} items`;
+    if (progress.totalBytes === 0) return items;
+    return `${formatSize(progress.doneBytes)} / ${formatSize(progress.totalBytes)} · ${items} · ${Math.floor(operationPercent(progress))}%`;
 }
 
 function IconButton({ label, onClick, disabled, pressed, children }: { label: string; onClick: () => void; disabled?: boolean; pressed?: boolean; children: ReactNode }) {
@@ -152,7 +165,7 @@ export default function FileBrowser({ launch }: { launch: Launch }) {
             {tabs.map((tab) => (
                 <div key={tab.id} className={cn("flex items-center rounded-md", tab.id === active && "bg-muted")}>
                     <Button variant="ghost" size="sm" title={tab.path} aria-current={tab.id === active ? "page" : undefined} onClick={() => setActive(tab.id)}>
-                        <span className="max-w-40 truncate">{baseName(tab.path)}</span>
+                        <span className="max-w-40 truncate">{tab.path === TRASH ? "Trash" : baseName(tab.path)}</span>
                     </Button>
                     {tabs.length > 1 && (
                         <Button variant="ghost" size="icon-xs" aria-label={`Close tab ${tab.path}`} onClick={() => closeTab(tab.id)}>
@@ -217,6 +230,8 @@ function BrowserTab({
     const [filterOpen, setFilterOpen] = useState(false);
     const [filter, setFilter] = useState("");
     const [busy, setBusy] = useState<string | null>(null);
+    const [progress, setProgress] = useState<OperationProgress | null>(null);
+    const [emptyTrashOpen, setEmptyTrashOpen] = useState(false);
     const [notice, setNotice] = useState<string | null>(null);
     const [viewer, setViewer] = useState<Entry | null>(null);
     const [nameRequest, setNameRequest] = useState<NameRequest | null>(null);
@@ -251,7 +266,8 @@ function BrowserTab({
         const needle = filter.toLowerCase();
         return needle ? entries.filter((entry) => entry.name.toLowerCase().includes(needle)) : entries;
     }, [entries, filter]);
-    const showDownloadGroups = listing?.downloads ?? false;
+    const inTrash = listing?.trash ?? false;
+    const showDownloadGroups = (listing?.downloads || inTrash) ?? false;
     const groups = useMemo(() => (showDownloadGroups ? downloadGroups(filtered) : null), [filtered, showDownloadGroups]);
     const visible = filtered;
     const selectedEntries = visible.filter((entry) => selection.has(entry.path));
@@ -347,7 +363,7 @@ function BrowserTab({
         if (busy || sources.length === 0) return;
         setBusy(cut ? "Moving…" : "Copying…");
         try {
-            const failures = await api.transferEntries(sources, directory, cut, drop);
+            const failures = await api.transferEntries(sources, directory, cut, drop, setProgress);
             if (failures.length > 0) {
                 toast.error(cut ? "Some items were not moved" : "Some items were not copied", {
                     description: failures.join("\n"),
@@ -360,6 +376,7 @@ function BrowserTab({
             toast.error(errorMessage(error));
         } finally {
             setBusy(null);
+            setProgress(null);
             void reload();
         }
     };
@@ -416,6 +433,10 @@ function BrowserTab({
     };
 
     const openLocation = async () => {
+        if (location.trim() === TRASH) {
+            await visit(TRASH);
+            return;
+        }
         try {
             const resolved = await api.resolveLocation(location, current);
             if (resolved.directory) {
@@ -431,13 +452,13 @@ function BrowserTab({
     };
 
     const stage = (cut: boolean) => {
-        if (!selectedEntries.length || busy) return;
+        if (!selectedEntries.length || busy || inTrash) return;
         setClipboard({ paths: selectedEntries.map((entry) => entry.path), cut });
         setNotice(`Ready to ${cut ? "move" : "copy"} ${selectedEntries.length} items`);
     };
 
     const paste = () => {
-        if (!clipboard) return;
+        if (!clipboard || inTrash) return;
         void transfer(clipboard.paths, current, clipboard.cut, false, clipboard.cut);
     };
 
@@ -453,25 +474,52 @@ function BrowserTab({
     }, [settings.showHidden]);
 
     const remove = async (targets: Entry[], permanently: boolean) => {
-        const removed = new Set<string>();
-        for (const entry of targets) {
-            try {
-                await (permanently ? api.deleteEntry(entry.path) : api.trashEntry(entry.path));
-                removed.add(entry.path);
-            } catch (error) {
-                toast.error(errorMessage(error));
-                continue;
-            }
-            if (viewer?.path === entry.path) {
-                const list = viewer.kind === "photo" ? photos : tracks;
-                const index = list.findIndex((item) => item.path === entry.path);
-                const next = viewer.kind === "video" ? undefined : (list[index + 1] ?? list[index - 1]);
-                setViewer(next ?? null);
-            }
+        if (busy || targets.length === 0) return;
+        setBusy(permanently ? "Deleting…" : "Moving to Trash…");
+        let failures: string[] = [];
+        try {
+            failures = await api.deleteEntries(
+                targets.map((entry) => entry.path),
+                permanently,
+                setProgress,
+            );
+        } catch (error) {
+            failures = targets.map((entry) => `${baseName(entry.path)}: ${errorMessage(error)}`);
+        } finally {
+            setBusy(null);
+            setProgress(null);
+        }
+        if (failures.length > 0) {
+            toast.error(permanently ? "Some items were not deleted" : "Some items were not moved to the Trash", { description: failures.join("\n") });
+        }
+        const failed = (entry: Entry) => failures.some((failure) => failure.startsWith(`${baseName(entry.path)}: `));
+        const removed = new Set(targets.filter((entry) => !failed(entry)).map((entry) => entry.path));
+        if (viewer && removed.has(viewer.path)) {
+            const list = viewer.kind === "photo" ? photos : tracks;
+            const index = list.findIndex((item) => item.path === viewer.path);
+            const next = viewer.kind === "video" ? undefined : [...list.slice(index + 1), ...list.slice(0, Math.max(0, index)).reverse()].find((item) => !removed.has(item.path));
+            setViewer(next ?? null);
         }
         if (clipboard?.paths.some((path) => removed.has(path))) setClipboard(null);
         void reload();
     };
+
+    const runTrashAction = async (label: string, action: () => Promise<string[]>, failureTitle: string) => {
+        if (busy) return;
+        setBusy(label);
+        try {
+            const failures = await action();
+            if (failures.length > 0) toast.error(failureTitle, { description: failures.join("\n") });
+        } catch (error) {
+            toast.error(errorMessage(error));
+        } finally {
+            setBusy(null);
+            setProgress(null);
+            void reload();
+        }
+    };
+    const restore = (targets: Entry[]) => void runTrashAction("Restoring…", () => api.restoreTrash(targets.map((entry) => entry.path)), "Some items were not restored");
+    const emptyTrash = () => void runTrashAction("Emptying Trash…", () => api.emptyTrash(setProgress), "Some items were not deleted");
 
     const stepPhoto = (delta: number) => {
         const index = photos.findIndex((photo) => photo.path === viewer?.path);
@@ -603,14 +651,14 @@ function BrowserTab({
             focus.current = visible.at(-1)?.path ?? null;
         } else if (ctrl && event.shiftKey && key === "n") {
             event.preventDefault();
-            setNameRequest({ mode: "new" });
+            if (!inTrash) setNameRequest({ mode: "new" });
         } else if (ctrl && key === "c") {
             stage(false);
         } else if (ctrl && key === "x") {
             stage(true);
         } else if (ctrl && key === "v") {
             paste();
-        } else if (key === "F2" && selectedEntry) {
+        } else if (key === "F2" && selectedEntry && !inTrash) {
             setNameRequest({ mode: "rename", entry: selectedEntry });
         } else if (key === "ContextMenu" || (key === "F10" && event.shiftKey && !event.ctrlKey)) {
             // Open the context menu of the selection, or of the directory.
@@ -629,7 +677,7 @@ function BrowserTab({
                 );
             }
         } else if (key === "Delete" && selectedEntries.length) {
-            (event.shiftKey ? setDeleteTarget : setTrashTarget)(selectedEntries);
+            (event.shiftKey || inTrash ? setDeleteTarget : setTrashTarget)(selectedEntries);
         } else if (key === "Enter" && selectedEntry) {
             activate(selectedEntry);
         } else if (key === "Backspace") {
@@ -697,8 +745,10 @@ function BrowserTab({
         const target = dropPathAt(event.clientX, event.clientY);
         setDrag(null);
         setDropTarget(null);
-        const paths = selection.has(start.entry.path) ? selectedEntries.map((entry) => entry.path) : [start.entry.path];
-        if (target && !paths.includes(target)) void transfer(paths, target, !event.ctrlKey, true);
+        const dragged = selection.has(start.entry.path) ? selectedEntries : [start.entry];
+        const paths = dragged.map((entry) => entry.path);
+        if (target === TRASH) void remove(dragged, false);
+        else if (target && !paths.includes(target)) void transfer(paths, target, !event.ctrlKey, true);
     });
 
     const handleExternalDrop = useEffectEvent((payload: DragDropEvent) => {
@@ -714,7 +764,7 @@ function BrowserTab({
         const target = dropPathAt(x, y);
         if (payload.type === "drop") {
             setDropTarget(null);
-            if (target) void transfer(payload.paths, target, false, true);
+            if (target && target !== TRASH) void transfer(payload.paths, target, false, true);
         } else {
             setDropTarget(target);
         }
@@ -767,7 +817,7 @@ function BrowserTab({
 
     const startDrag = (event: ReactPointerEvent, entry: Entry) => {
         suppressClick.current = false;
-        if (event.button !== 0 || busy) return;
+        if (event.button !== 0 || busy || inTrash) return;
         pending.current = {
             entry,
             x: event.clientX,
@@ -875,6 +925,26 @@ function BrowserTab({
         <>
             {nameDialog}
             {trashDialog}
+            <AlertDialog open={emptyTrashOpen} onOpenChange={setEmptyTrashOpen}>
+                <AlertDialogContent>
+                    <AlertDialogHeader>
+                        <AlertDialogTitle>Empty the Trash?</AlertDialogTitle>
+                        <AlertDialogDescription>All items in the Trash will be deleted permanently. This cannot be undone.</AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                        <AlertDialogCancel autoFocus>Cancel</AlertDialogCancel>
+                        <AlertDialogAction
+                            variant="destructive"
+                            onClick={() => {
+                                setEmptyTrashOpen(false);
+                                emptyTrash();
+                            }}
+                        >
+                            Empty Trash
+                        </AlertDialogAction>
+                    </AlertDialogFooter>
+                </AlertDialogContent>
+            </AlertDialog>
             {deleteDialog}
             {openWithDialog}
             {propertiesTarget && <FilePropertiesDialog entry={propertiesTarget} onClose={() => setPropertiesTarget(null)} />}
@@ -960,17 +1030,24 @@ function BrowserTab({
                 <IconPlus />
                 Open in New Tab
             </ContextMenuItem>
-            <ContextMenuItem onClick={() => toggleFavorite(path)}>
-                <IconStar />
-                {settings.favorites.includes(path) ? "Remove from Favorites" : "Add to Favorites"}
-            </ContextMenuItem>
+            {path === TRASH ? (
+                <ContextMenuItem variant="destructive" disabled={busy !== null} onClick={() => setEmptyTrashOpen(true)}>
+                    <IconTrashX />
+                    Empty Trash
+                </ContextMenuItem>
+            ) : (
+                <ContextMenuItem onClick={() => toggleFavorite(path)}>
+                    <IconStar />
+                    {settings.favorites.includes(path) ? "Remove from Favorites" : "Add to Favorites"}
+                </ContextMenuItem>
+            )}
         </>
     );
     const itemMenu = (entry: Entry) => (
         <>
             {selectedEntry && (
                 <>
-                    {entry.directory && directoryActions(entry.path)}
+                    {entry.directory && !inTrash && directoryActions(entry.path)}
                     <ContextMenuItem onClick={() => activate(entry)}>
                         {entry.directory ? <IconFolderOpen /> : entry.kind ? <IconEye /> : <IconExternalLink />}
                         Open
@@ -986,48 +1063,68 @@ function BrowserTab({
                     <ContextMenuSeparator />
                 </>
             )}
-            <ContextMenuItem onClick={() => stage(true)}>
-                <IconScissors />
-                Cut
-                <ContextMenuShortcut>Ctrl+X</ContextMenuShortcut>
-            </ContextMenuItem>
-            <ContextMenuItem onClick={() => stage(false)}>
-                <IconCopy />
-                Copy
-                <ContextMenuShortcut>Ctrl+C</ContextMenuShortcut>
-            </ContextMenuItem>
-            <ContextMenuItem disabled={!selectedEntry} onClick={() => setNameRequest({ mode: "rename", entry })}>
-                <IconPencil />
-                Rename
-                <ContextMenuShortcut>F2</ContextMenuShortcut>
-            </ContextMenuItem>
-            <ContextMenuSeparator />
-            <ContextMenuItem variant="destructive" onClick={() => setTrashTarget(selectedEntries)}>
-                <IconTrash />
-                Move to Trash
-                <ContextMenuShortcut>Del</ContextMenuShortcut>
-            </ContextMenuItem>
-            <ContextMenuItem variant="destructive" onClick={() => setDeleteTarget(selectedEntries)}>
-                <IconTrashX />
-                Delete Permanently
-                <ContextMenuShortcut>Shift+Del</ContextMenuShortcut>
-            </ContextMenuItem>
+            {inTrash ? (
+                <>
+                    <ContextMenuItem disabled={busy !== null} onClick={() => restore(selectedEntries)}>
+                        <IconRestore />
+                        Restore
+                    </ContextMenuItem>
+                    <ContextMenuItem variant="destructive" disabled={busy !== null} onClick={() => setDeleteTarget(selectedEntries)}>
+                        <IconTrashX />
+                        Delete Permanently
+                        <ContextMenuShortcut>Del</ContextMenuShortcut>
+                    </ContextMenuItem>
+                </>
+            ) : (
+                <>
+                    <ContextMenuItem onClick={() => stage(true)}>
+                        <IconScissors />
+                        Cut
+                        <ContextMenuShortcut>Ctrl+X</ContextMenuShortcut>
+                    </ContextMenuItem>
+                    <ContextMenuItem onClick={() => stage(false)}>
+                        <IconCopy />
+                        Copy
+                        <ContextMenuShortcut>Ctrl+C</ContextMenuShortcut>
+                    </ContextMenuItem>
+                    <ContextMenuItem disabled={!selectedEntry} onClick={() => setNameRequest({ mode: "rename", entry })}>
+                        <IconPencil />
+                        Rename
+                        <ContextMenuShortcut>F2</ContextMenuShortcut>
+                    </ContextMenuItem>
+                    <ContextMenuSeparator />
+                    <ContextMenuItem variant="destructive" onClick={() => setTrashTarget(selectedEntries)}>
+                        <IconTrash />
+                        Move to Trash
+                        <ContextMenuShortcut>Del</ContextMenuShortcut>
+                    </ContextMenuItem>
+                    <ContextMenuItem variant="destructive" onClick={() => setDeleteTarget(selectedEntries)}>
+                        <IconTrashX />
+                        Delete Permanently
+                        <ContextMenuShortcut>Shift+Del</ContextMenuShortcut>
+                    </ContextMenuItem>
+                </>
+            )}
         </>
     );
 
     const folderMenu = (
         <>
             {directoryActions(current)}
-            <ContextMenuItem onClick={() => setNameRequest({ mode: "new" })}>
-                <IconFolderPlus />
-                New Directory
-                <ContextMenuShortcut>Ctrl+Shift+N</ContextMenuShortcut>
-            </ContextMenuItem>
-            <ContextMenuItem disabled={!clipboard || busy !== null} onClick={paste}>
-                <IconClipboard />
-                Paste
-                <ContextMenuShortcut>Ctrl+V</ContextMenuShortcut>
-            </ContextMenuItem>
+            {!inTrash && (
+                <>
+                    <ContextMenuItem onClick={() => setNameRequest({ mode: "new" })}>
+                        <IconFolderPlus />
+                        New Directory
+                        <ContextMenuShortcut>Ctrl+Shift+N</ContextMenuShortcut>
+                    </ContextMenuItem>
+                    <ContextMenuItem disabled={!clipboard || busy !== null} onClick={paste}>
+                        <IconClipboard />
+                        Paste
+                        <ContextMenuShortcut>Ctrl+V</ContextMenuShortcut>
+                    </ContextMenuItem>
+                </>
+            )}
             <ContextMenuSeparator />
             <ContextMenuCheckboxItem checked={settings.showHidden} onCheckedChange={toggleHidden}>
                 Show Hidden Files
@@ -1079,6 +1176,7 @@ function BrowserTab({
                 <p className="px-2 pt-2 pb-1 text-xs font-medium text-muted-foreground">User Directories</p>
                 {places.filter((place) => place.icon !== "root").map((place) => sidebarDirectory(place.icon, place.path, place.label, <PlaceIcon name={place.icon} />))}
                 {settings.favorites.map((path) => sidebarDirectory(path, path, baseName(path), <IconStar />))}
+                {sidebarDirectory("trash", TRASH, "Trash", <IconTrash />)}
                 <StorageVolumes
                     root={sidebarDirectory("root", "/", "File System", <PlaceIcon name="root" />)}
                     onVisit={visitFromSidebar}
@@ -1149,28 +1247,28 @@ function BrowserTab({
                         <IconDotsVertical />
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end" className="w-60">
-                        <DropdownMenuItem onClick={() => setNameRequest({ mode: "new" })}>
+                        <DropdownMenuItem disabled={inTrash} onClick={() => setNameRequest({ mode: "new" })}>
                             <IconFolderPlus />
                             New Directory
                             <DropdownMenuShortcut>Ctrl+Shift+N</DropdownMenuShortcut>
                         </DropdownMenuItem>
                         <DropdownMenuSeparator />
-                        <DropdownMenuItem disabled={!selectedEntries.length} onClick={() => stage(false)}>
+                        <DropdownMenuItem disabled={!selectedEntries.length || inTrash} onClick={() => stage(false)}>
                             <IconCopy />
                             Copy
                             <DropdownMenuShortcut>Ctrl+C</DropdownMenuShortcut>
                         </DropdownMenuItem>
-                        <DropdownMenuItem disabled={!selectedEntries.length} onClick={() => stage(true)}>
+                        <DropdownMenuItem disabled={!selectedEntries.length || inTrash} onClick={() => stage(true)}>
                             <IconScissors />
                             Cut
                             <DropdownMenuShortcut>Ctrl+X</DropdownMenuShortcut>
                         </DropdownMenuItem>
-                        <DropdownMenuItem disabled={!clipboard || busy !== null} onClick={paste}>
+                        <DropdownMenuItem disabled={!clipboard || busy !== null || inTrash} onClick={paste}>
                             <IconClipboard />
                             Paste
                             <DropdownMenuShortcut>Ctrl+V</DropdownMenuShortcut>
                         </DropdownMenuItem>
-                        <DropdownMenuItem disabled={!selectedEntry} onClick={() => selectedEntry && setNameRequest({ mode: "rename", entry: selectedEntry })}>
+                        <DropdownMenuItem disabled={!selectedEntry || inTrash} onClick={() => selectedEntry && setNameRequest({ mode: "rename", entry: selectedEntry })}>
                             <IconPencil />
                             Rename Selected
                             <DropdownMenuShortcut>F2</DropdownMenuShortcut>
@@ -1183,7 +1281,7 @@ function BrowserTab({
                             <IconInfoCircle />
                             Properties
                         </DropdownMenuItem>
-                        <DropdownMenuItem variant="destructive" disabled={!selectedEntries.length} onClick={() => setTrashTarget(selectedEntries)}>
+                        <DropdownMenuItem variant="destructive" disabled={!selectedEntries.length || inTrash} onClick={() => setTrashTarget(selectedEntries)}>
                             <IconTrash />
                             Move Selected to Trash
                             <DropdownMenuShortcut>Del</DropdownMenuShortcut>
@@ -1267,8 +1365,8 @@ function BrowserTab({
                             <Empty className="h-full min-h-64">
                                 <EmptyHeader>
                                     <EmptyMedia variant="icon">{filter ? <IconFilter /> : <IconFolderOpen />}</EmptyMedia>
-                                    <EmptyTitle>{filter ? "No matching items" : "This directory is empty"}</EmptyTitle>
-                                    <EmptyDescription>{filter ? `Nothing here matches “${filter}”.` : "Drop files here to copy them into this directory."}</EmptyDescription>
+                                    <EmptyTitle>{filter ? "No matching items" : inTrash ? "The Trash is empty" : "This directory is empty"}</EmptyTitle>
+                                    <EmptyDescription>{filter ? `Nothing here matches “${filter}”.` : inTrash ? "Items you move to the Trash appear here." : "Drop files here to copy them into this directory."}</EmptyDescription>
                                 </EmptyHeader>
                             </Empty>
                         ) : (
@@ -1277,7 +1375,7 @@ function BrowserTab({
                                     <div className="grid grid-cols-[minmax(0,1fr)_6rem_10rem] gap-3 px-2 pb-1 text-xs text-muted-foreground">
                                         <span>Name</span>
                                         <span className="text-right">Size</span>
-                                        <span>{groups ? "Date Added" : "Modified"}</span>
+                                        <span>{inTrash ? "Date Deleted" : groups ? "Date Added" : "Modified"}</span>
                                     </div>
                                 )}
                                 {visible.map((entry, index) => {
@@ -1293,7 +1391,7 @@ function BrowserTab({
                                                 data-index={index}
                                                 data-entry-path={entry.path}
                                                 data-drop-path={entry.directory ? entry.path : undefined}
-                                                title={entry.name}
+                                                title={entry.original ? `${entry.name}\nOriginal location: ${entry.original}` : entry.name}
                                                 onPointerDown={(event) => startDrag(event, entry)}
                                                 onClick={(event) => clickEntry(entry, event.ctrlKey, event.shiftKey)}
                                                 onAuxClick={(event) => {
@@ -1347,15 +1445,22 @@ function BrowserTab({
                 {tabBar}
                 {documentView || browser}
                 <footer className="flex h-8 shrink-0 items-center gap-2 border-t px-3 text-xs text-muted-foreground">
-                    {!documentView && (
+                    {busy && (
                         <>
-                            {busy && (
+                            <IconLoader2 className="size-3.5 shrink-0 animate-spin" />
+                            <span className="shrink-0">{busy}</span>
+                            {progress && (
                                 <>
-                                    <IconLoader2 className="size-3.5 shrink-0 animate-spin" />
-                                    <span className="truncate">{busy}</span>
-                                    <Separator orientation="vertical" className="h-3" />
+                                    <Progress aria-label={busy} value={operationPercent(progress)} className="w-32 shrink-0" />
+                                    <span className="shrink-0 tabular-nums">{operationStatus(progress)}</span>
+                                    {progress.current && <span className="min-w-0 truncate">{progress.current}</span>}
                                 </>
                             )}
+                            <Separator orientation="vertical" className="h-3" />
+                        </>
+                    )}
+                    {!documentView && !(busy && progress) && (
+                        <>
                             <span className="truncate">{notice ?? (listing ? `${filter ? `${visible.length} of ` : ""}${entries.length} items${listing.skipped > 0 ? ` · ${listing.skipped} with unsupported names not shown` : ""}` : "")}</span>
                             {selectedEntries.length > 1 && <span className="shrink-0">{selectedEntries.length} selected</span>}
                             {selectedEntry && !selectedEntry.directory && (

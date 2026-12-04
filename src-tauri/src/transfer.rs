@@ -4,13 +4,18 @@ use rustix::{
 };
 use std::{
     fs::{self, File, OpenOptions},
-    io,
+    io::{self, Read, Write},
     os::unix::fs::{OpenOptionsExt, PermissionsExt, symlink},
     path::Path,
 };
 
 /// Copies or moves `source` into `directory` without replacing existing files.
-pub fn transfer(source: &Path, directory: &Path, cut: bool) -> io::Result<()> {
+pub fn transfer(
+    source: &Path,
+    directory: &Path,
+    cut: bool,
+    progress: &mut dyn FnMut(u64, u64),
+) -> io::Result<()> {
     let name = source
         .file_name()
         .ok_or_else(|| io::Error::other("Invalid source"))?;
@@ -26,14 +31,18 @@ pub fn transfer(source: &Path, directory: &Path, cut: bool) -> io::Result<()> {
         ));
     }
     if !cut {
-        return copy_tree(source, &target);
+        return copy_tree(source, &target, progress);
     }
     match renameat_with(CWD, source, CWD, &target, RenameFlags::NOREPLACE) {
-        Ok(()) => Ok(()),
+        Ok(()) => {
+            let (bytes, items) = measure(&target);
+            progress(bytes, items);
+            Ok(())
+        }
         Err(Errno::XDEV) => {
             // Moving across filesystems copies first and removes the source
             // only after the whole tree has been copied.
-            copy_tree(source, &target)?;
+            copy_tree(source, &target, progress)?;
             if metadata.is_dir() {
                 fs::remove_dir_all(source)
             } else {
@@ -53,18 +62,70 @@ pub fn rename(source: &Path, name: &str) -> io::Result<()> {
     Ok(())
 }
 
-fn copy_tree(source: &Path, target: &Path) -> io::Result<()> {
+/// Returns the bytes in regular files and the number of items under `path`,
+/// without following symbolic links.
+pub fn measure(path: &Path) -> (u64, u64) {
+    let Ok(metadata) = fs::symlink_metadata(path) else {
+        return (0, 0);
+    };
+    if !metadata.is_dir() {
+        return (
+            if metadata.is_file() {
+                metadata.len()
+            } else {
+                0
+            },
+            1,
+        );
+    }
+    let mut total = (0, 1);
+    for child in fs::read_dir(path).into_iter().flatten().flatten() {
+        let (bytes, items) = measure(&child.path());
+        total.0 += bytes;
+        total.1 += items;
+    }
+    total
+}
+
+/// Removes `path` and everything below it, reporting each removed item.
+/// Symbolic links are removed themselves and never followed.
+pub fn remove_tree(path: &Path, progress: &mut dyn FnMut(u64, u64)) -> io::Result<()> {
+    let metadata = fs::symlink_metadata(path)?;
+    if metadata.is_dir() {
+        for child in fs::read_dir(path)? {
+            remove_tree(&child?.path(), progress)?;
+        }
+        fs::remove_dir(path)?;
+        progress(0, 1);
+    } else {
+        fs::remove_file(path)?;
+        progress(
+            if metadata.is_file() {
+                metadata.len()
+            } else {
+                0
+            },
+            1,
+        );
+    }
+    Ok(())
+}
+
+fn copy_tree(source: &Path, target: &Path, progress: &mut dyn FnMut(u64, u64)) -> io::Result<()> {
     let metadata = fs::symlink_metadata(source)?;
     let kind = metadata.file_type();
     if kind.is_dir() {
         fs::create_dir(target)?;
         for child in fs::read_dir(source)? {
             let child = child?;
-            copy_tree(&child.path(), &target.join(child.file_name()))?;
+            copy_tree(&child.path(), &target.join(child.file_name()), progress)?;
         }
+        progress(0, 1);
         fs::set_permissions(target, metadata.permissions())
     } else if kind.is_symlink() {
-        symlink(fs::read_link(source)?, target)
+        symlink(fs::read_link(source)?, target)?;
+        progress(0, 1);
+        Ok(())
     } else if kind.is_file() {
         let mut input = OpenOptions::new()
             .read(true)
@@ -75,7 +136,19 @@ fn copy_tree(source: &Path, target: &Path) -> io::Result<()> {
             .create_new(true)
             .mode(metadata.permissions().mode() & 0o7777)
             .open(target)?;
-        io::copy(&mut input, &mut output)?;
+        let mut buffer = vec![0; 1024 * 1024];
+        loop {
+            let length = match input.read(&mut buffer) {
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                result => result?,
+            };
+            if length == 0 {
+                break;
+            }
+            output.write_all(&buffer[..length])?;
+            progress(length as u64, 0);
+        }
+        progress(0, 1);
         sync_times(&output, &metadata)
     } else {
         Err(io::Error::other("Special files cannot be copied"))
@@ -107,7 +180,7 @@ mod tests {
         fs::write(source.join("nested/file.txt"), b"hello").unwrap();
         symlink("nested/file.txt", source.join("link")).unwrap();
 
-        transfer(&source, &target, false).unwrap();
+        transfer(&source, &target, false, &mut |_, _| {}).unwrap();
         assert_eq!(
             fs::read(target.join("source/nested/file.txt")).unwrap(),
             b"hello"
@@ -117,15 +190,24 @@ mod tests {
                 .unwrap()
                 .is_symlink()
         );
-        assert!(transfer(&source, &target, false).is_err());
-        assert!(transfer(&source, &target, true).is_err());
+        assert!(transfer(&source, &target, false, &mut |_, _| {}).is_err());
+        assert!(transfer(&source, &target, true, &mut |_, _| {}).is_err());
         assert!(source.exists());
-        assert!(transfer(&source, &source.join("nested"), true).is_err());
+        assert!(transfer(&source, &source.join("nested"), true, &mut |_, _| {}).is_err());
 
         fs::remove_dir_all(target.join("source")).unwrap();
-        transfer(&source, &target, true).unwrap();
+        transfer(&source, &target, true, &mut |_, _| {}).unwrap();
         assert!(!source.exists());
         assert!(target.join("source/nested/file.txt").is_file());
+        assert_eq!(measure(&target.join("source")), (5, 4));
+        let mut removed = (0, 0);
+        remove_tree(&target.join("source"), &mut |bytes, items| {
+            removed.0 += bytes;
+            removed.1 += items;
+        })
+        .unwrap();
+        assert_eq!(removed, (5, 4));
+        assert!(!target.join("source").exists());
     }
 
     #[test]

@@ -1,4 +1,4 @@
-import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
 
 export type Kind = "photo" | "audio" | "video" | "archive" | "pdf";
 
@@ -13,6 +13,8 @@ export interface Entry {
     modified: number | null;
     added: number | null;
     placeIcon: string | null;
+    /** The original location of an item in the Trash. */
+    original: string | null;
 }
 
 export interface Listing {
@@ -21,7 +23,25 @@ export interface Listing {
     parent: string | null;
     entries: Entry[];
     downloads: boolean;
+    trash: boolean;
     skipped: number;
+}
+
+/** The location of the Trash view. */
+export const TRASH = "trash:///";
+
+export interface Progress {
+    doneBytes: number;
+    totalBytes: number;
+    doneItems: number;
+    totalItems: number;
+    current: string;
+}
+
+function progressChannel(onProgress: (progress: Progress) => void) {
+    const channel = new Channel<Progress>();
+    channel.onmessage = onProgress;
+    return channel;
 }
 
 export interface Place {
@@ -143,14 +163,15 @@ export const api = {
         }),
     createFolder: (directory: string, name: string) => invoke<void>("create_folder", { directory, name }),
     renameEntry: (path: string, name: string) => invoke<void>("rename_entry", { path, name }),
-    trashEntry: (path: string) => invoke<void>("trash_entry", { path }),
-    deleteEntry: (path: string) => invoke<void>("delete_entry", { path }),
+    deleteEntries: (paths: string[], permanently: boolean, onProgress: (progress: Progress) => void) => invoke<string[]>("delete_entries", { paths, permanently, progress: progressChannel(onProgress) }),
+    restoreTrash: (paths: string[]) => invoke<string[]>("restore_trash", { paths }),
+    emptyTrash: (onProgress: (progress: Progress) => void) => invoke<string[]>("empty_trash", { progress: progressChannel(onProgress) }),
     applicationsFor: (path: string) => invoke<AppChoices>("applications_for", { path }),
     openWith: (id: string, path: string) => invoke<void>("open_with", { id, path }),
     readText: (path: string) => invoke<TextFile | null>("read_text", { path }),
     readPdf: (path: string) => invoke<ArrayBuffer>("read_pdf", { path }),
     writeText: (path: string, content: string, expected: number | null) => invoke<number | null>("write_text", { path, content, expected }),
-    transferEntries: (sources: string[], directory: string, cut: boolean, drop: boolean) => invoke<string[]>("transfer_entries", { sources, directory, cut, drop }),
+    transferEntries: (sources: string[], directory: string, cut: boolean, drop: boolean, onProgress: (progress: Progress) => void) => invoke<string[]>("transfer_entries", { sources, directory, cut, drop, progress: progressChannel(onProgress) }),
     extractArchive: (path: string, directory: string) => invoke<void>("extract_archive", { path, directory }),
     openExternal: (path: string) => invoke<void>("open_external", { path }),
     loadSettings: () => invoke<Settings>("load_settings"),

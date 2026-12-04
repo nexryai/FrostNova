@@ -1,10 +1,14 @@
-use crate::blocking;
+use crate::{
+    blocking,
+    progress::{Progress, Reporter},
+};
 use serde::Serialize;
 use std::{
     fs,
     path::{Path, PathBuf},
     time::UNIX_EPOCH,
 };
+use tauri::ipc::Channel;
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Debug)]
 #[serde(rename_all = "lowercase")]
@@ -136,6 +140,8 @@ pub struct Entry {
     modified: Option<u64>,
     added: Option<u64>,
     place_icon: Option<&'static str>,
+    /// The original location of an item in the Trash.
+    original: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -145,6 +151,7 @@ pub struct Listing {
     parent: Option<String>,
     entries: Vec<Entry>,
     downloads: bool,
+    trash: bool,
     disk: Option<DiskUsage>,
     /// Items whose names cannot be represented in the interface.
     skipped: usize,
@@ -217,6 +224,7 @@ fn entry(path: PathBuf, name: String, places: &[Place], resolved_parent: Option<
         modified,
         added,
         place_icon,
+        original: None,
         path: path.to_string_lossy().into_owned(),
         directory,
         mime,
@@ -224,9 +232,50 @@ fn entry(path: PathBuf, name: String, places: &[Place], resolved_parent: Option<
     }
 }
 
+/// Lists the Trash, newest first, with the original names and locations.
+fn trash_listing(hidden: bool) -> Listing {
+    let mut skipped = 0;
+    let mut entries: Vec<Entry> = crate::trash_bin::items()
+        .into_iter()
+        .filter_map(|(item, _, file)| {
+            let Ok(name) = item.name.clone().into_string() else {
+                skipped += 1;
+                return None;
+            };
+            if !hidden && name.starts_with('.') {
+                return None;
+            }
+            let mut entry = entry(file, name, &[], None);
+            entry.added = u64::try_from(item.time_deleted)
+                .ok()
+                .map(|seconds| seconds.saturating_mul(1000));
+            entry.original = item.original_parent.to_str().map(str::to_owned);
+            Some(entry)
+        })
+        .collect();
+    entries.sort_by(|a, b| b.added.cmp(&a.added).then_with(|| a.name.cmp(&b.name)));
+    // The Trash directory is created on first use; its filesystem is the data directory's.
+    let files = dirs::data_dir().map(|data| {
+        let files = data.join("Trash/files");
+        if files.is_dir() { files } else { data }
+    });
+    Listing {
+        path: crate::trash_bin::TRASH.to_owned(),
+        parent: None,
+        entries,
+        downloads: false,
+        trash: true,
+        disk: files.as_deref().and_then(disk_usage),
+        skipped,
+    }
+}
+
 #[tauri::command]
 pub async fn list_directory(path: String, hidden: bool) -> Result<Listing, String> {
     blocking(move || {
+        if path == crate::trash_bin::TRASH {
+            return Ok(trash_listing(hidden));
+        }
         let directory = PathBuf::from(&path);
         let children = fs::read_dir(&directory).map_err(|error| error.to_string())?;
         let special_places = places();
@@ -275,6 +324,7 @@ pub async fn list_directory(path: String, hidden: bool) -> Result<Listing, Strin
             path,
             entries,
             downloads,
+            trash: false,
             disk: disk_usage(&directory),
             skipped,
         })
@@ -349,29 +399,73 @@ pub async fn rename_entry(path: String, name: String) -> Result<(), String> {
     .await
 }
 
-#[tauri::command]
-pub async fn trash_entry(path: String) -> Result<(), String> {
-    blocking(move || trash::delete(&path).map_err(|error| error.to_string())).await
+fn deletable(path: &Path, home: &Path) -> bool {
+    path.is_absolute() && path.parent().is_some() && path != home
 }
 
-/// Deletes an item without moving it to the Trash.
+/// Moves items to the Trash, or deletes them permanently, and returns one
+/// message per failure. Permanent deletion of items in the Trash also removes
+/// their Trash records.
 ///
-/// Folders are removed with their contents. Symbolic links are removed
+/// Directories are removed with their contents. Symbolic links are removed
 /// themselves and never followed.
 #[tauri::command]
-pub async fn delete_entry(path: String) -> Result<(), String> {
+pub async fn delete_entries(
+    paths: Vec<String>,
+    permanently: bool,
+    progress: Channel<Progress>,
+) -> Result<Vec<String>, String> {
     blocking(move || {
-        let path = PathBuf::from(path);
-        if !path.is_absolute() || path.parent().is_none() || path == home() {
-            return Err("This item cannot be deleted".to_owned());
-        }
-        let metadata = fs::symlink_metadata(&path).map_err(|error| error.to_string())?;
-        if metadata.is_dir() {
-            fs::remove_dir_all(&path)
+        let home = home();
+        let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+        let records = if permanently {
+            crate::trash_bin::records()
         } else {
-            fs::remove_file(&path)
+            Vec::new()
+        };
+        let (bytes, items) = if permanently {
+            paths
+                .iter()
+                .map(|path| crate::transfer::measure(path))
+                .fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1))
+        } else {
+            (0, paths.len() as u64)
+        };
+        let mut reporter = Reporter::new(progress, bytes, items);
+        let mut failures = Vec::new();
+        for path in &paths {
+            let name = path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            reporter.current(&name);
+            let result = if !deletable(path, &home) {
+                Err("This item cannot be deleted".to_owned())
+            } else if !permanently {
+                let result = trash::delete(path).map_err(|error| error.to_string());
+                reporter.advance(0, 1);
+                result
+            } else {
+                let result = crate::transfer::remove_tree(path, &mut |bytes, items| {
+                    reporter.advance(bytes, items)
+                })
+                .map_err(|error| error.to_string());
+                // Drop the record of an item deleted from the Trash.
+                if let Some((info, _)) = records.iter().find(|(_, file)| file == path)
+                    && result.is_ok()
+                {
+                    fs::remove_file(info).map_err(|error| error.to_string())
+                } else {
+                    result
+                }
+            };
+            if let Err(error) = result {
+                failures.push(format!("{name}: {error}"));
+            }
         }
-        .map_err(|error| error.to_string())
+        reporter.finish();
+        Ok(failures)
     })
     .await
 }
@@ -386,30 +480,51 @@ pub async fn transfer_entries(
     directory: String,
     cut: bool,
     drop: bool,
+    progress: Channel<Progress>,
 ) -> Result<Vec<String>, String> {
     blocking(move || {
         let directory = PathBuf::from(directory);
         let canonical = directory
             .canonicalize()
             .unwrap_or_else(|_| directory.clone());
-        let mut failures = Vec::new();
-        for source in sources.iter().map(PathBuf::from) {
-            if drop {
+        let sources: Vec<PathBuf> = sources
+            .iter()
+            .map(PathBuf::from)
+            .filter(|source| {
+                if !drop {
+                    return true;
+                }
                 let same_parent = source.parent().is_some_and(|parent| {
                     parent == directory || parent.canonicalize().is_ok_and(|path| path == canonical)
                 });
-                let on_itself = source == directory
+                let on_itself = source == &directory
                     || (source.is_dir()
                         && source.canonicalize().is_ok_and(|path| path == canonical));
-                if same_parent || on_itself {
-                    continue;
-                }
-            }
-            if let Err(error) = crate::transfer::transfer(&source, &directory, cut) {
-                let name = source.file_name().unwrap_or_default().to_string_lossy();
+                !same_parent && !on_itself
+            })
+            .collect();
+        let (bytes, items) = sources
+            .iter()
+            .map(|source| crate::transfer::measure(source))
+            .fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
+        let mut reporter = Reporter::new(progress, bytes, items);
+        let mut failures = Vec::new();
+        for source in &sources {
+            let name = source
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            reporter.current(&name);
+            if let Err(error) =
+                crate::transfer::transfer(source, &directory, cut, &mut |bytes, items| {
+                    reporter.advance(bytes, items);
+                })
+            {
                 failures.push(format!("{name}: {error}"));
             }
         }
+        reporter.finish();
         Ok(failures)
     })
     .await
@@ -470,15 +585,13 @@ mod tests {
         let folder = root.path().join("folder");
         fs::create_dir(&folder).unwrap();
         std::os::unix::fs::symlink(&outside, folder.join("link")).unwrap();
-        let run = |path: &Path| {
-            tauri::async_runtime::block_on(delete_entry(path.to_string_lossy().into_owned()))
-        };
-
-        run(&folder).unwrap();
+        crate::transfer::remove_tree(&folder, &mut |_, _| {}).unwrap();
         assert!(!folder.exists());
         assert!(outside.join("keep.txt").exists());
-        assert!(run(Path::new("/")).is_err());
-        assert!(run(Path::new("relative")).is_err());
+        assert!(deletable(&folder, &home()));
+        assert!(!deletable(Path::new("/"), &home()));
+        assert!(!deletable(Path::new("relative"), &home()));
+        assert!(!deletable(&home(), &home()));
     }
 
     #[test]

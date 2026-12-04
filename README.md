@@ -19,6 +19,12 @@ under the pointer. Right-click an item or the empty area for available actions,
 or press the Menu key or Shift+F10. **Open With…** lists the applications that
 handle the item, including FrostNova's own viewer or editor.
 
+**Trash** in the sidebar lists items in the Trash, newest first, with their
+original locations in the tooltip. Right-click an item to restore it or delete
+it permanently, or right-click **Trash** to empty it. Drag items onto **Trash**
+to move them there. Copying, moving, and deleting show their progress in the
+status bar.
+
 PDFs open in the current tab with a bundled PDF.js viewer, page navigation,
 and zoom. The viewer renders pages to a canvas and does not run document
 scripts, activate links or forms, or open attachments. It reads local PDFs

@@ -6,12 +6,14 @@ mod files;
 mod launcher;
 mod network_drives;
 mod pdf;
+mod progress;
 mod properties;
 mod sandbox;
 mod settings;
 mod storage;
 mod text;
 mod transfer;
+mod trash_bin;
 mod unpack;
 
 use std::{ffi::c_char, path::PathBuf, process::ExitCode};
@@ -127,8 +129,9 @@ fn main() -> ExitCode {
             files::resolve_location,
             files::create_folder,
             files::rename_entry,
-            files::trash_entry,
-            files::delete_entry,
+            files::delete_entries,
+            trash_bin::restore_trash,
+            trash_bin::empty_trash,
             files::transfer_entries,
             files::extract_archive,
             files::open_external,
