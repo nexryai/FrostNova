@@ -89,6 +89,11 @@ the GStreamer base, good, and any other plugins your formats require.
 The video player's settings (gear icon) select the audio track and playback
 speed. For MKV files with chapters, select a chapter to seek to its start.
 Chapter names and timestamps require `ffprobe`; track switching uses WebKitGTK.
+If an MKV stalls on Blu-ray PGS subtitles, choose **Play without subtitles**
+in playback settings or on the startup error. FrostNova uses `/usr/bin/ffmpeg`
+to copy the main video and audio tracks into a temporary MKV without re-encoding.
+This needs roughly the original file's size free in your user cache. Playback
+starts when the copy finishes; closing the viewer removes it.
 
 In the players, Space plays or pauses, Left and Right seek by five seconds, and
 M mutes. In the audio player, N and P play the next or previous track. In the
