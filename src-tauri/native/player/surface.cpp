@@ -56,6 +56,8 @@ struct Size {
 
 enum class Observe : std::uint8_t { width = 1, height = 2 };
 
+enum class Display : std::uint8_t { normal = 0, theater = 1, fullscreen = 2 };
+
 struct Ambient {
     GLuint vao = 0;
     std::array<GLuint, 2> fbo{};
@@ -72,6 +74,7 @@ struct Player {
     mpv_render_context *render = nullptr;
     std::atomic<bool> dirty = false;
     bool compact = false;
+    Display display = Display::normal;
     int old_width = 0;
     int old_height = 0;
     FnMargins margins{};
@@ -135,6 +138,11 @@ template <typename Handler> void connect(gpointer instance, const char *signal, 
 void warn(const char *message) noexcept {
     const std::array<GLogField, 2> fields = {GLogField{"MESSAGE", message, -1}, GLogField{"PRIORITY", "4", -1}};
     g_log_structured_array(G_LOG_LEVEL_WARNING, fields.data(), fields.size());
+}
+
+[[nodiscard]] auto window_fullscreen() noexcept -> std::atomic<bool> & {
+    static std::atomic<bool> fullscreen = false;
+    return fullscreen;
 }
 
 auto gl_proc(void * /*context*/, const char *name) noexcept -> void * {
@@ -294,7 +302,7 @@ struct Rect {
 
 // Fills the area around the video with a blurred copy of the current frame.
 void draw_ambient(Player &player, GLuint target, Size surface) noexcept {
-    if (player.video.width <= 0 || player.video.height <= 0) {
+    if (player.display == Display::fullscreen || player.video.width <= 0 || player.video.height <= 0) {
         return;
     }
     const Rect video = video_rect(player, surface);
@@ -404,11 +412,14 @@ auto draw(GtkGLArea *area, GdkGLContext * /*context*/, gpointer data) noexcept -
     return TRUE;
 }
 
+void set_display(Player &player, Display display) noexcept;
+
 void set_compact(Player &player, bool enable) noexcept {
     if (enable == player.compact) {
         return;
     }
     if (enable) {
+        set_display(player, Display::normal);
         gtk_window_get_size(player.window, &player.old_width, &player.old_height);
         gtk_window_resize(player.window, compact_width, compact_height);
     } else {
@@ -416,6 +427,24 @@ void set_compact(Player &player, bool enable) noexcept {
     }
     gtk_window_set_keep_above(player.window, enable ? TRUE : FALSE);
     player.compact = enable;
+}
+
+// Theater mode and fullscreen video both fill the screen; fullscreen video
+// also drops the ambient light, and the interface hides the page around it.
+void set_display(Player &player, Display display) noexcept {
+    if (display == player.display) {
+        return;
+    }
+    if (display != Display::normal) {
+        set_compact(player, false);
+        gtk_window_fullscreen(player.window);
+    } else {
+        gtk_window_unfullscreen(player.window);
+    }
+    player.display = display;
+    if (player.render != nullptr) {
+        gtk_gl_area_queue_render(gl_area(player.area));
+    }
 }
 
 // Frees the render context while the GL context is still usable. The mpv
@@ -431,9 +460,11 @@ void release(Player &player) noexcept {
     player.ambient_start = 0;
 }
 
+// Ends playback: closing the player also leaves fullscreen.
 void stop(Player &player) noexcept {
     release(player);
     set_compact(player, false);
+    set_display(player, Display::normal);
     gtk_widget_hide(player.area);
 }
 
@@ -450,6 +481,21 @@ void destroy(GtkWidget * /*overlay*/, gpointer data) noexcept {
     // A frame update may still be queued, so the Player stays allocated; the
     // window closes only when the app exits.
     g_object_unref(player->area);
+}
+
+auto window_state(GtkWidget * /*window*/, GdkEventWindowState *event, gpointer data) noexcept -> gboolean {
+    auto *player = static_cast<Player *>(data);
+    const bool fullscreen = (event->new_window_state & GDK_WINDOW_STATE_FULLSCREEN) != 0;
+    window_fullscreen().store(fullscreen);
+    // The compositor can leave fullscreen on its own; follow it, or the next
+    // request for the same mode would look like it had nothing to do.
+    if (!fullscreen && player->display != Display::normal) {
+        player->display = Display::normal;
+        if (player->render != nullptr) {
+            gtk_gl_area_queue_render(gl_area(player->area));
+        }
+    }
+    return FALSE;
 }
 
 [[nodiscard]] auto player_of(WebKitWebView *view) noexcept -> Player * {
@@ -593,6 +639,7 @@ void attach(WebKitWebView *view) noexcept {
     g_signal_connect_object(overlay, "map", reinterpret_cast<GCallback>(gtk_widget_grab_focus), web, G_CONNECT_SWAPPED);
     connect(player->area, "render", draw, player);
     connect(player->area, "unrealize", unrealize, player);
+    connect(player->window, "window-state-event", window_state, player);
     connect(overlay, "destroy", destroy, player);
     g_object_set_data(reinterpret_cast<GObject *>(view), "fn-player", player);
 }
@@ -667,7 +714,7 @@ auto fn_player_open(WebKitWebView *view, const char *path, int video, int *error
     return open(*player, path, video != 0, *error);
 }
 
-// Stops rendering before the owner destroys the handle.
+// Stops rendering, and leaves fullscreen, before the owner destroys the handle.
 void fn_player_detach(WebKitWebView *view) noexcept {
     stop(*player_of(view));
 }
@@ -693,6 +740,17 @@ void fn_player_video_size(WebKitWebView *view, FnVideoSize size) noexcept {
 
 void fn_player_compact(WebKitWebView *view, int enable) noexcept {
     set_compact(*player_of(view), enable != 0);
+}
+
+void fn_player_display(WebKitWebView *view, FnDisplay display) noexcept {
+    if (display >= static_cast<FnDisplay>(Display::normal) && display <= static_cast<FnDisplay>(Display::fullscreen)) {
+        set_display(*player_of(view), static_cast<Display>(display));
+    }
+}
+
+// Whether the window is fullscreen, including when the compositor changed it.
+auto fn_player_fullscreen() noexcept -> bool {
+    return window_fullscreen().load();
 }
 
 // Runs a job on the GTK thread ahead of redraws. While video plays, frame

@@ -38,6 +38,9 @@ export default function MediaPage({ entry, tracks, onSelect, onClose, onTrash, o
             } else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
                 event.preventDefault();
                 void player.seek(player.time + (event.key === "ArrowLeft" ? -5 : 5));
+            } else if (!audio && (event.key === "f" || event.key === "t")) {
+                const mode = event.key === "f" ? "fullscreen" : "theater";
+                void player.setDisplay(player.display === mode ? "normal" : mode);
             } else if (event.key === "m") {
                 void player.control({ type: "mute", value: !player.muted });
             } else if (audio && (event.key === "n" || event.key === "p")) {
@@ -45,8 +48,20 @@ export default function MediaPage({ entry, tracks, onSelect, onClose, onTrash, o
                 if (next) onSelect(next);
             }
         };
+        // Esc leaves theater mode and fullscreen before it closes the player.
+        const handleEscape = (event: KeyboardEvent) => {
+            const player = playerRef.current;
+            if (event.key !== "Escape" || player.display === "normal") return;
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            void player.setDisplay("normal");
+        };
         window.addEventListener("keydown", handleKey);
-        return () => window.removeEventListener("keydown", handleKey);
+        window.addEventListener("keydown", handleEscape, true);
+        return () => {
+            window.removeEventListener("keydown", handleKey);
+            window.removeEventListener("keydown", handleEscape, true);
+        };
     }, [audio, onSelect, position, tracks]);
 
     const header = (
@@ -121,7 +136,7 @@ export default function MediaPage({ entry, tracks, onSelect, onClose, onTrash, o
     return (
         <div className="mpv-video-page fixed inset-0 flex items-center justify-center overflow-hidden">
             <div className="flex h-full w-full flex-col">
-                {header}
+                {player.display !== "fullscreen" && header}
                 <div className="relative min-h-0 flex-1">
                     {failed || (
                         <div className="h-full overflow-hidden">

@@ -2,7 +2,7 @@
 import type React from "react";
 import { useEffect, useRef, useState } from "react";
 
-import { IconMaximize, IconPictureInPicture, IconPlayerPause, IconPlayerPlay, IconSettings, IconVolume, IconVolumeOff } from "@tabler/icons-react";
+import { IconMaximize, IconMinimize, IconPictureInPicture, IconPlayerPause, IconPlayerPlay, IconSettings, IconViewportNarrow, IconViewportWide, IconVolume, IconVolumeOff } from "@tabler/icons-react";
 
 import { formatTime, type Player } from "@/lib/player";
 
@@ -63,12 +63,14 @@ export default function VideoPlayer({ player }: { player: Player }) {
         setShowSpeedMenu(false);
     };
     const togglePiP = () => {
+        // The native side leaves theater and fullscreen modes first.
+        if (!compact) player.setDisplay("normal");
         void player.control({ type: "compact", value: !compact });
         setCompact(!compact);
     };
-    const toggleFullscreen = () => {
-        if (document.fullscreenElement) void document.exitFullscreen();
-        else void document.documentElement.requestFullscreen();
+    const toggleDisplay = (mode: "theater" | "fullscreen") => {
+        if (compact) setCompact(false);
+        void player.setDisplay(player.display === mode ? "normal" : mode);
     };
     const handleMouseMove = () => {
         setShowControls(true);
@@ -95,7 +97,7 @@ export default function VideoPlayer({ player }: { player: Player }) {
 
     return (
         <div className="h-full w-full" onMouseMove={handleMouseMove} onMouseLeave={handleMouseLeave}>
-            <div className="mx-auto aspect-video h-full max-w-full pb-8">
+            <div className={player.display === "fullscreen" ? "h-full w-full" : "mx-auto aspect-video h-full max-w-full pb-8"}>
                 <div ref={boxRef} className="h-full w-full" />
             </div>
             <button type="button" className="absolute inset-0" aria-label={isPlaying ? "Pause video" : "Play video"} onClick={togglePlay} />
@@ -205,9 +207,14 @@ export default function VideoPlayer({ player }: { player: Player }) {
                             <IconPictureInPicture size={18} className="text-white" />
                         </button>
 
+                        {/* Theater mode */}
+                        <button type="button" title="Theater mode (T)" aria-label="Theater mode" aria-pressed={player.display === "theater"} onClick={() => toggleDisplay("theater")} className="flex h-8 w-8 items-center justify-center rounded-full transition-colors hover:bg-white/10">
+                            {player.display === "theater" ? <IconViewportNarrow size={18} className="text-white" /> : <IconViewportWide size={18} className="text-white" />}
+                        </button>
+
                         {/* Fullscreen */}
-                        <button type="button" onClick={toggleFullscreen} className="flex h-8 w-8 items-center justify-center rounded-full transition-colors hover:bg-white/10">
-                            <IconMaximize size={18} className="text-white" />
+                        <button type="button" title="Fullscreen (F)" aria-label="Fullscreen" aria-pressed={player.display === "fullscreen"} onClick={() => toggleDisplay("fullscreen")} className="flex h-8 w-8 items-center justify-center rounded-full transition-colors hover:bg-white/10">
+                            {player.display === "fullscreen" ? <IconMinimize size={18} className="text-white" /> : <IconMaximize size={18} className="text-white" />}
                         </button>
                     </div>
                 </div>

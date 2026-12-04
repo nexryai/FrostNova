@@ -17,17 +17,24 @@ interface Status {
     ended: boolean;
     speed: number;
     aid: number;
+    /** Whether the window is fullscreen; the compositor can also change it. */
+    fullscreen: boolean;
     details: Details | null;
 }
+/** Theater mode fills the screen with the page and the ambient light; fullscreen shows only the video. */
+export type Display = "normal" | "theater" | "fullscreen";
+const displays: Display[] = ["normal", "theater", "fullscreen"];
 type Viewport = [left: number, top: number, right: number, bottom: number];
-type Control = { type: "pause" | "mute" | "compact"; value: boolean } | { type: "volume" | "speed" | "seek" | "audio"; value: number } | { type: "viewport"; value: Viewport };
-const initial: Status = { time: 0, duration: 0, volume: 100, muted: false, paused: true, ended: false, speed: 1, aid: 0, details: null };
+type Control = { type: "pause" | "mute" | "compact"; value: boolean } | { type: "volume" | "speed" | "seek" | "audio"; value: number } | { type: "viewport"; value: Viewport } | { type: "display"; value: number };
+const initial: Status = { time: 0, duration: 0, volume: 100, muted: false, paused: true, ended: false, speed: 1, aid: 0, fullscreen: false, details: null };
 
 export function usePlayer(path: string) {
     const [status, setStatus] = useState(initial);
     const [error, setError] = useState<string | null>(null);
     const session = useRef<number | null>(null);
     const viewport = useRef<Viewport | null>(null);
+    const [display, setDisplayState] = useState<Display>("normal");
+    const wasFullscreen = useRef(false);
 
     useEffect(() => {
         let active = true;
@@ -46,6 +53,8 @@ export function usePlayer(path: string) {
         };
         setError(null);
         setStatus(initial);
+        // Opening a file returns the native window to normal.
+        setDisplayState("normal");
         void invoke<number>("player_open", { path })
             .then((id) => {
                 if (!active) return close(id);
@@ -61,6 +70,12 @@ export function usePlayer(path: string) {
             session.current = null;
         };
     }, [path]);
+
+    // Leaving fullscreen from the compositor ends theater and fullscreen modes too.
+    useEffect(() => {
+        if (wasFullscreen.current && !status.fullscreen) setDisplayState("normal");
+        wasFullscreen.current = status.fullscreen;
+    }, [status.fullscreen]);
 
     const control = async (control: Control) => {
         const id = session.current;
@@ -81,8 +96,12 @@ export function usePlayer(path: string) {
         viewport.current = value;
         return control({ type: "viewport", value });
     };
+    const setDisplay = (next: Display) => {
+        setDisplayState(next);
+        return control({ type: "display", value: displays.indexOf(next) });
+    };
     const toggle = () => (status.paused || status.ended ? play() : control({ type: "pause", value: true }));
-    return { ...status, control, error, seek, play, toggle, setViewport };
+    return { ...status, control, error, seek, play, toggle, setViewport, display, setDisplay };
 }
 
 export type Player = ReturnType<typeof usePlayer>;

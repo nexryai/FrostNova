@@ -57,6 +57,8 @@ unsafe extern "C" {
     fn fn_player_viewport(view: Ptr, margins: Margins);
     fn fn_player_video_size(view: Ptr, size: VideoSize);
     fn fn_player_compact(view: Ptr, enable: c_int);
+    fn fn_player_display(view: Ptr, display: c_int);
+    fn fn_player_fullscreen() -> bool;
     fn fn_player_drain(mpv: Ptr, events: *mut Events);
     fn mpv_get_property_string(handle: Ptr, name: *const c_char) -> *mut c_char;
     fn mpv_set_property_string(handle: Ptr, name: *const c_char, value: *const c_char) -> c_int;
@@ -277,6 +279,8 @@ pub struct Status {
     muted: bool,
     speed: f64,
     aid: i64,
+    /// Whether the window is fullscreen, which the compositor can also change.
+    fullscreen: bool,
     details: Option<Details>,
 }
 
@@ -300,6 +304,7 @@ pub async fn player_status(id: i32, metadata: bool) -> Result<Status, String> {
             muted: property(mpv, "mute") == "yes",
             speed: number(mpv, "speed"),
             aid: number(mpv, "aid") as i64,
+            fullscreen: unsafe { fn_player_fullscreen() },
             details: (loaded && metadata).then(|| details(mpv)),
         };
         Ok((status, resized))
@@ -325,6 +330,8 @@ pub enum Control {
     Speed(f64),
     Audio(i64),
     Compact(bool),
+    /// 0 is the normal window, 1 theater mode, and 2 fullscreen video.
+    Display(u8),
     /// Margins of the video box as window fractions: left, top, right, bottom.
     Viewport([f64; 4]),
 }
@@ -345,6 +352,13 @@ pub async fn player_control(id: i32, control: Control) -> Result<(), String> {
         Control::Compact(enable) => {
             on_ui(move |view| {
                 unsafe { fn_player_compact(view, enable.into()) };
+                Ok(())
+            })
+            .await
+        }
+        Control::Display(display) if display <= 2 => {
+            on_ui(move |view| {
+                unsafe { fn_player_display(view, display.into()) };
                 Ok(())
             })
             .await
