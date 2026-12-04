@@ -7,3 +7,4 @@ Icon=system-file-manager
 Terminal=false
 StartupWMClass=me.nexryai.frostnova
 Categories=System;FileManager;
+MimeType=inode/directory;

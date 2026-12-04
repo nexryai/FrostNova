@@ -63,6 +63,16 @@ a desktop menu, place `frostnova` in a directory in your `PATH` and copy
 `assets/me.nexryai.frostnova.desktop` into
 `${XDG_DATA_HOME:-$HOME/.local/share}/applications/`.
 
+To make FrostNova the default application for local directories for your user:
+
+```sh
+xdg-mime default me.nexryai.frostnova.desktop inode/directory
+xdg-mime query default inode/directory
+```
+
+Applications that use the desktop MIME association, including `xdg-open .`,
+can then open directories in FrostNova.
+
 The host needs Linux 6.7 or later with Landlock enabled, WebKitGTK 4.1,
 GTK 3 and libmpv (`libmpv.so.2`). The players decode audio and video with
 libmpv, so playback supports the formats your FFmpeg build decodes.
