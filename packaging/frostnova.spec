@@ -5,6 +5,9 @@ Summary:        File manager with photo and media viewers for Wayland desktops
 License:        MIT
 URL:            https://github.com/nexryai/FrostNova
 Source0:        %{name}-%{version}.tar.gz
+# The Rust release build does not emit debug information for a debugsource
+# subpackage; Copr does not need the separate debuginfo packages.
+%global debug_package %{nil}
 
 BuildRequires:  cargo
 BuildRequires:  rust
