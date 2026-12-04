@@ -13,7 +13,6 @@ interface VideoPlayerProps {
     src: string;
     path: string;
     onOpenWith: () => void;
-    onIgnoreSubtitles?: () => void;
 }
 
 const AMBIENT_INTERVAL_MS = 500;
@@ -31,7 +30,7 @@ function audioTracks(video: HTMLVideoElement | null) {
     return (video as (HTMLVideoElement & { audioTracks?: TrackList }) | null)?.audioTracks;
 }
 
-const VideoPlayer = forwardRef<HTMLMediaElement, VideoPlayerProps>(({ src, path, onOpenWith, onIgnoreSubtitles }, ref) => {
+const VideoPlayer = forwardRef<HTMLMediaElement, VideoPlayerProps>(({ src, path, onOpenWith }, ref) => {
     const videoRef = useRef<HTMLVideoElement>(null);
     const ambientRef = useRef<HTMLCanvasElement>(null);
     const previousAmbientRef = useRef<HTMLCanvasElement>(null);
@@ -85,7 +84,7 @@ const VideoPlayer = forwardRef<HTMLMediaElement, VideoPlayerProps>(({ src, path,
     }, [starting]);
 
     useEffect(() => {
-        if (!troubleshoot || !onIgnoreSubtitles) return;
+        if (!troubleshoot || !path.toLowerCase().endsWith(".mkv")) return;
         let active = true;
         // WebKit's GStreamer text sink can reject PGS and halt the entire MKV.
         void api.fileProperties(path).then(
@@ -97,7 +96,7 @@ const VideoPlayer = forwardRef<HTMLMediaElement, VideoPlayerProps>(({ src, path,
         return () => {
             active = false;
         };
-    }, [path, troubleshoot, onIgnoreSubtitles]);
+    }, [path, troubleshoot]);
 
     useEffect(() => {
         if (!path.toLowerCase().endsWith(".mkv")) return;
@@ -377,11 +376,6 @@ const VideoPlayer = forwardRef<HTMLMediaElement, VideoPlayerProps>(({ src, path,
                         </div>
                         {(troubleshoot || playError) && (
                             <div className="mt-2 flex justify-center gap-4">
-                                {onIgnoreSubtitles && (
-                                    <button type="button" onClick={onIgnoreSubtitles} className="underline">
-                                        Play without subtitles
-                                    </button>
-                                )}
                                 {(mediaError || playError) && (
                                     <button type="button" onClick={startPlayback} className="underline">
                                         Retry
@@ -449,11 +443,6 @@ const VideoPlayer = forwardRef<HTMLMediaElement, VideoPlayerProps>(({ src, path,
                             </button>
                             {showSpeedMenu && (
                                 <div className="absolute right-0 bottom-full mb-2 max-h-[65vh] w-56 overflow-y-auto rounded-lg bg-gray-900/95 p-2 text-white shadow-xl">
-                                    {onIgnoreSubtitles && (
-                                        <button type="button" onClick={onIgnoreSubtitles} className="mb-2 block w-full rounded px-2 py-1 text-left hover:bg-white/10">
-                                            Play without subtitles
-                                        </button>
-                                    )}
                                     {tracks.length > 0 && (
                                         <label className="mb-2 grid gap-1 text-xs">
                                             Audio track

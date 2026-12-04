@@ -6,7 +6,6 @@ mod files;
 mod launcher;
 mod network_drives;
 mod pdf;
-mod playback_copy;
 mod progress;
 mod properties;
 mod sandbox;
@@ -122,12 +121,6 @@ fn main() -> ExitCode {
     tauri::Builder::default()
         .manage(files::Launch::new(requested))
         .manage(launcher)
-        .manage(playback_copy::Copies::default())
-        .on_window_event(|window, event| {
-            if matches!(event, tauri::WindowEvent::Destroyed) {
-                window.state::<playback_copy::Copies>().clear();
-            }
-        })
         .invoke_handler(tauri::generate_handler![
             allow_photo,
             files::launch,
@@ -156,9 +149,6 @@ fn main() -> ExitCode {
             network_drives::network_drive_mount,
             properties::file_properties,
             properties::video_chapters,
-            playback_copy::start_playback_copy,
-            playback_copy::playback_copy_status,
-            playback_copy::close_playback_copy,
             checksums::file_checksums,
         ])
         .setup(|app| {

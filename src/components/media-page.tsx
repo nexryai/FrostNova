@@ -6,7 +6,7 @@ import { IconAlertTriangle, IconCalendarEvent, IconExternalLink, IconFileInfo, I
 
 import AudioPlayer from "@/components/audio-player";
 import VideoPlayer from "@/components/video-player";
-import { api, baseName, type Entry, errorMessage, formatSize, mediaUrl } from "@/lib/api";
+import { baseName, type Entry, mediaUrl } from "@/lib/api";
 
 interface MediaPageProps {
     entry: Entry;
@@ -21,55 +21,11 @@ interface MediaPageProps {
 export default function MediaPage({ entry, tracks, onSelect, onClose, onTrash, onOpenWith }: MediaPageProps) {
     const [error, setError] = useState<{ path: string; message: string } | null>(null);
     const mediaRef = useRef<HTMLMediaElement | null>(null);
-    const [withoutSubtitles, setWithoutSubtitles] = useState(false);
-    const [copyPath, setCopyPath] = useState<string | null>(null);
-    const [copyBytes, setCopyBytes] = useState(0);
-    const [copyError, setCopyError] = useState<string | null>(null);
-    const url = mediaUrl(copyPath ?? entry.path);
+    const url = mediaUrl(entry.path);
     const failure = error?.path === entry.path ? error.message : null;
     const audio = entry.kind === "audio";
     const position = tracks.findIndex((track) => track.path === entry.path);
     const folder = baseName(entry.path.slice(0, entry.path.lastIndexOf("/")) || "/");
-
-    useEffect(() => {
-        if (!withoutSubtitles) return;
-        let active = true;
-        let job: string | undefined;
-        let timer: ReturnType<typeof setTimeout>;
-        const release = () => {
-            if (job) void api.closePlaybackCopy(job).catch(() => {});
-            job = undefined;
-        };
-        const check = async (id: string) => {
-            try {
-                const status = await api.playbackCopyStatus(id);
-                if (!active) return;
-                setCopyBytes(status.bytes);
-                if (status.path) setCopyPath(status.path);
-                else timer = setTimeout(() => void check(id), 500);
-            } catch (error) {
-                release();
-                if (active) setCopyError(errorMessage(error));
-            }
-        };
-        setCopyBytes(0);
-        setCopyError(null);
-        void api.startPlaybackCopy(entry.path).then(
-            (id) => {
-                job = id;
-                if (active) void check(id);
-                else release();
-            },
-            (error) => {
-                if (active) setCopyError(errorMessage(error));
-            },
-        );
-        return () => {
-            active = false;
-            clearTimeout(timer);
-            release();
-        };
-    }, [entry.path, withoutSubtitles]);
 
     useEffect(() => {
         const handleKey = (event: KeyboardEvent) => {
@@ -177,16 +133,7 @@ export default function MediaPage({ entry, tracks, onSelect, onClose, onTrash, o
                 <div className="relative min-h-0 flex-1">
                     {failed || (
                         <div className="h-full overflow-hidden">
-                            {withoutSubtitles && !copyPath ? (
-                                <div className="flex h-full flex-col items-center justify-center gap-3 px-4 text-center text-sm text-white">
-                                    <p role="status">{copyError || `Preparing subtitle-free playback… ${formatSize(copyBytes)} written`}</p>
-                                    <button type="button" className="underline" onClick={() => setWithoutSubtitles(false)}>
-                                        {copyError ? "Back to original" : "Cancel"}
-                                    </button>
-                                </div>
-                            ) : (
-                                <VideoPlayer key={url} ref={mediaRef} src={url} path={entry.path} onOpenWith={onOpenWith} onIgnoreSubtitles={!copyPath && entry.path.toLowerCase().endsWith(".mkv") ? () => setWithoutSubtitles(true) : undefined} />
-                            )}
+                            <VideoPlayer key={url} ref={mediaRef} src={url} path={entry.path} onOpenWith={onOpenWith} />
                         </div>
                     )}
                 </div>

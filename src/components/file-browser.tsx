@@ -1009,7 +1009,6 @@ function BrowserTab({
         return (
             <>
                 <MediaPage
-                    key={viewer.path}
                     entry={viewer}
                     tracks={tracks}
                     onSelect={(entry) => {

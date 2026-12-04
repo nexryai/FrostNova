@@ -145,9 +145,6 @@ export interface FileProperties {
 }
 
 export const api = {
-    startPlaybackCopy: (path: string) => invoke<string>("start_playback_copy", { path }),
-    playbackCopyStatus: (id: string) => invoke<{ bytes: number; path: string | null }>("playback_copy_status", { id }),
-    closePlaybackCopy: (id: string) => invoke<void>("close_playback_copy", { id }),
     videoChapters: (path: string) => invoke<{ start: number; title: string | null }[]>("video_chapters", { path }),
     storageVolumes: () => invoke<StorageVolume[]>("storage_volumes"),
     storageMount: (uuid: string, unmount: boolean) => invoke<void>("storage_mount", { uuid, unmount }),
