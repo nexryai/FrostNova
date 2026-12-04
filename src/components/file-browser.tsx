@@ -1,4 +1,4 @@
-import { Activity, Fragment, lazy, type ReactNode, type PointerEvent as ReactPointerEvent, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { Activity, Fragment, lazy, type DragEvent as ReactDragEvent, type ReactNode, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 
 import {
     IconAppWindow,
@@ -65,11 +65,6 @@ const PdfViewer = lazy(() => import("@/components/pdf-viewer"));
 
 type History = { items: string[]; position: number };
 type NameRequest = { mode: "new" } | { mode: "rename"; entry: Entry };
-type Drag = { entry: Entry; x: number; y: number; copy: boolean };
-type PendingDrag = { entry: Entry; x: number; y: number; active: boolean };
-
-const DRAG_THRESHOLD = 6;
-
 function isEditable(target: EventTarget | null) {
     return target instanceof HTMLElement && (target.isContentEditable || target.closest("input, textarea, select, [contenteditable='true']") !== null);
 }
@@ -252,17 +247,16 @@ function BrowserTab({
     const [pdf, setPdf] = useState<Entry | null>(null);
     const [settingsOpen, setSettingsOpen] = useState(false);
     const [menuEntry, setMenuEntry] = useState<Entry | null>(null);
-    const [drag, setDrag] = useState<Drag | null>(null);
+    const dragged = useRef<Entry[]>([]);
+    const copyDrop = useRef(false);
     const [dropTarget, setDropTarget] = useState<string | null>(null);
 
     const locationRef = useRef<HTMLInputElement>(null);
     const filterRef = useRef<HTMLInputElement>(null);
     const [propertiesTarget, setPropertiesTarget] = useState<Entry | null>(null);
     const itemsRef = useRef<HTMLDivElement>(null);
-    const pending = useRef<PendingDrag | null>(null);
     const marquee = useRef<{ x: number; y: number; base: Set<string>; toggle: boolean; viewport: HTMLElement; scrollTop: number } | null>(null);
     const [rectangle, setRectangle] = useState<DOMRect | null>(null);
-    const suppressClick = useRef(false);
     const currentRef = useRef(current);
     useEffect(() => {
         currentRef.current = current;
@@ -585,10 +579,9 @@ function BrowserTab({
     };
 
     const cancelDrag = () => {
-        pending.current = null;
+        dragged.current = [];
         marquee.current = null;
         setRectangle(null);
-        setDrag(null);
         setDropTarget(null);
     };
 
@@ -611,7 +604,7 @@ function BrowserTab({
             return;
         }
         if (key === "Escape") {
-            if (marquee.current || pending.current?.active) cancelDrag();
+            if (marquee.current || dragged.current.length) cancelDrag();
             else if (viewer) setViewer(null);
             else if (editable) {
                 setLocation(current);
@@ -705,8 +698,6 @@ function BrowserTab({
         }
     });
 
-    // Moves and copies within the window use pointer events, so they do not
-    // depend on the webview's drag and drop handling.
     const handlePointerMove = useEffectEvent((event: PointerEvent) => {
         const area = marquee.current;
         if (area) {
@@ -730,42 +721,11 @@ function BrowserTab({
             if (!area.base.size) anchor.current = first;
             setSelection(next);
             setRectangle(new DOMRect(rect.x, Math.max(bounds.top, rect.y), rect.width, Math.max(0, rect.bottom - Math.max(bounds.top, rect.y))));
-            return;
         }
-        const start = pending.current;
-        if (!start) return;
-        if (!start.active && Math.hypot(event.clientX - start.x, event.clientY - start.y) < DRAG_THRESHOLD) {
-            return;
-        }
-        if (!start.active && !selection.has(start.entry.path)) setSelected(start.entry.path);
-        start.active = true;
-        const target = dropPathAt(event.clientX, event.clientY);
-        const source = start.entry.path;
-        setDrag({
-            entry: start.entry,
-            x: event.clientX,
-            y: event.clientY,
-            copy: event.ctrlKey,
-        });
-        setDropTarget(target === source || target === parentOf(source) ? null : target);
     });
 
-    const handlePointerUp = useEffectEvent((event: PointerEvent) => {
-        if (event.type === "pointercancel" || marquee.current) {
-            cancelDrag();
-            return;
-        }
-        const start = pending.current;
-        pending.current = null;
-        if (!start?.active) return;
-        suppressClick.current = true;
-        const target = dropPathAt(event.clientX, event.clientY);
-        setDrag(null);
-        setDropTarget(null);
-        const dragged = selection.has(start.entry.path) ? selectedEntries : [start.entry];
-        const paths = dragged.map((entry) => entry.path);
-        if (target === TRASH) void remove(dragged, false);
-        else if (target && !paths.includes(target)) void transfer(paths, target, !event.ctrlKey, true);
+    const handlePointerUp = useEffectEvent(() => {
+        if (marquee.current) cancelDrag();
     });
 
     const handleExternalDrop = useEffectEvent((payload: DragDropEvent) => {
@@ -781,7 +741,9 @@ function BrowserTab({
         const target = dropPathAt(x, y);
         if (payload.type === "drop") {
             setDropTarget(null);
-            if (target && target !== TRASH) void transfer(payload.paths, target, false, true);
+            const internal = dragged.current.length > 0 && dragged.current.length === payload.paths.length && dragged.current.every((entry, index) => entry.path === payload.paths[index]);
+            if (internal && target === TRASH) void remove(dragged.current, false);
+            else if (target && target !== TRASH) void transfer(payload.paths, target, internal && !copyDrop.current, true);
         } else {
             setDropTarget(target);
         }
@@ -808,7 +770,7 @@ function BrowserTab({
     useEffect(() => {
         const onKey = (event: KeyboardEvent) => handleKey(event);
         const onMove = (event: PointerEvent) => handlePointerMove(event);
-        const onUp = (event: PointerEvent) => handlePointerUp(event);
+        const onUp = () => handlePointerUp();
         window.addEventListener("keydown", onKey);
         window.addEventListener("pointermove", onMove);
         window.addEventListener("pointerup", onUp);
@@ -832,23 +794,16 @@ function BrowserTab({
         };
     }, []);
 
-    const startDrag = (event: ReactPointerEvent, entry: Entry) => {
-        suppressClick.current = false;
-        if (event.button !== 0 || busy || inTrash) return;
-        pending.current = {
-            entry,
-            x: event.clientX,
-            y: event.clientY,
-            active: false,
-        };
-    };
-
-    const clickEntry = (entry: Entry, ctrl: boolean, shift: boolean) => {
-        if (suppressClick.current) {
-            suppressClick.current = false;
-            return;
-        }
-        selectItem(entry.path, ctrl, shift);
+    const startDrag = (event: ReactDragEvent, entry: Entry) => {
+        dragged.current = selection.has(entry.path) ? selectedEntries : [entry];
+        if (!selection.has(entry.path)) setSelected(entry.path);
+        // Terminals accepting plain text receive one shell argument per path.
+        const argumentsText = dragged.current.map(({ path }) => `'${path.replaceAll("'", "'\\''")}'`).join(" ");
+        copyDrop.current = event.ctrlKey;
+        event.dataTransfer.setData("text/plain", argumentsText);
+        const uris = dragged.current.map(({ path }) => `file://${path.split("/").map(encodeURIComponent).join("/")}`);
+        event.dataTransfer.setData("text/uri-list", uris.join("\r\n"));
+        event.dataTransfer.effectAllowed = "copyMove";
     };
 
     const nameDialog = nameRequest && (
@@ -1413,8 +1368,10 @@ function BrowserTab({
                                                 data-entry-path={entry.path}
                                                 data-drop-path={entry.directory ? entry.path : undefined}
                                                 title={entry.original ? `${entry.name}\nOriginal location: ${entry.original}` : entry.name}
-                                                onPointerDown={(event) => startDrag(event, entry)}
-                                                onClick={(event) => clickEntry(entry, event.ctrlKey, event.shiftKey)}
+                                                draggable={!busy && !inTrash}
+                                                onDragStart={(event) => startDrag(event, entry)}
+                                                onDragEnd={cancelDrag}
+                                                onClick={(event) => selectItem(entry.path, event.ctrlKey, event.shiftKey)}
                                                 onAuxClick={(event) => {
                                                     if (entry.directory && event.button === 1) openTab(entry.path);
                                                 }}
@@ -1425,7 +1382,6 @@ function BrowserTab({
                                                     isSelected && "bg-brand/15 ring-1 ring-brand/40 hover:bg-brand/20",
                                                     isTarget && "bg-brand/20 ring-2 ring-brand",
                                                     isCut && "opacity-50",
-                                                    drag?.entry.path === entry.path && "opacity-40",
                                                 )}
                                             >
                                                 {isGrid ? (
@@ -1460,7 +1416,18 @@ function BrowserTab({
     const diskStatus = disk ? `${formatSize(disk.used)} / ${formatSize(disk.total)} (${(100 * (disk.used / disk.total)).toFixed(1)}%)` : "Unavailable";
 
     return (
-        <div className={cn("flex h-full", drag && "cursor-grabbing")}>
+        <div
+            className="flex h-full"
+            onDragEnter={(event) => {
+                if (dragged.current.length) event.preventDefault();
+            }}
+            onDragOver={(event) => {
+                if (!dragged.current.length) return;
+                event.preventDefault();
+                copyDrop.current = event.ctrlKey;
+                event.dataTransfer.dropEffect = event.ctrlKey ? "copy" : "move";
+            }}
+        >
             {sidebar}
             <main className="flex min-w-0 flex-1 flex-col bg-background">
                 {tabBar}
@@ -1497,13 +1464,6 @@ function BrowserTab({
                 </footer>
             </main>
             {rectangle && <div className="pointer-events-none fixed z-40 border border-brand bg-brand/15" style={{ left: rectangle.x, top: rectangle.y, width: rectangle.width, height: rectangle.height }} />}
-            {drag && (
-                <div className="pointer-events-none fixed z-50 flex max-w-72 items-center gap-2 rounded-lg bg-popover px-3 py-2 text-sm text-popover-foreground shadow-lg ring-1 ring-foreground/10" style={{ left: drag.x + 14, top: drag.y + 14 }}>
-                    <FileIcon entry={drag.entry} className="size-5" />
-                    <span className="truncate">{selectedEntries.length > 1 ? `${selectedEntries.length} items` : drag.entry.name}</span>
-                    <span className="ml-1 shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">{drag.copy ? "Copy" : "Move"}</span>
-                </div>
-            )}
             {dialogs}
         </div>
     );

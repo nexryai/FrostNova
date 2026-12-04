@@ -19,6 +19,10 @@ under the pointer. Right-click an item or the empty area for available actions,
 or press the Menu key or Shift+F10. **Open With…** lists the applications that
 handle the item, including FrostNova's own viewer or editor.
 
+Copy or cut selected files to paste them into another Linux file manager.
+Text applications can paste the absolute paths. Drag a selection to a terminal
+that accepts text drops to insert its paths as shell-quoted arguments.
+
 **Trash** in the sidebar lists items in the Trash, newest first, with their
 original locations in the tooltip. Right-click an item to restore it or delete
 it permanently, or right-click **Trash** to empty it. Drag items onto **Trash**
