@@ -87,6 +87,38 @@ The host needs Linux 6.7 or later with Landlock enabled, WebKitGTK 4.1,
 GTK 3, the Polkit agent library and libmpv (`libmpv.so.2`). The players decode audio and video with
 libmpv, so playback supports the formats your FFmpeg build decodes.
 
+## Fedora Copr
+
+The repository includes `.copr/Makefile` and `packaging/frostnova.spec`. To
+publish it, create a Copr project and an SCM package with these settings:
+
+| Setting | Value |
+| --- | --- |
+| Package name | `frostnova` |
+| Clone URL | `https://github.com/nexryai/FrostNova.git` |
+| Committish | `main` |
+| Subdirectory | *(empty)* |
+| Spec file | `packaging/frostnova.spec` |
+| Build SRPM from the source | **make srpm** |
+
+Enable auto-rebuild in Copr to publish subsequent commits. `make srpm` generates
+an SRPM from the Git commit, including the Rust and JavaScript lockfiles. During
+the binary build, Copr downloads those locked dependencies, then builds the
+frontend and the executable with Clang and LLD. The package installs the
+executable in `/usr/bin` and the desktop entry in `/usr/share/applications`.
+It does not change the user's default file manager or enable an external Polkit
+agent.
+
+To generate an SRPM locally as root (`.copr/Makefile` also runs on Copr):
+
+```sh
+make -f .copr/Makefile srpm outdir=/tmp/frostnova-srpm spec=packaging/frostnova.spec
+```
+
+Use a signed tag named `frostnova-0.1.0` for a release, where the tag name is
+followed by the version from `packaging/frostnova.spec`. Releases are tagged in
+this form so Copr's tag webhooks can identify the package.
+
 ## Shortcuts
 
 | Shortcut | Action |

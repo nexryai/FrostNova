@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Usage: build-srpm OUTPUT_DIRECTORY [SPEC_FILE]
+root=$(cd -- "$(dirname -- "$0")/.." && pwd)
+outdir=$(realpath -m -- "$1")
+spec=$(realpath -- "${2:-$root/packaging/frostnova.spec}")
+name=$(sed -n 's/^Name:[[:space:]]*//p' "$spec")
+commit=$(git -C "$root" rev-parse --short=12 HEAD)
+# Match Copr's tag webhooks: frostnova-VERSION[-RELEASE].
+version=$(git -C "$root" describe --exact-match --match 'frostnova-[0-9]*' HEAD 2>/dev/null | sed 's/^frostnova-//; s/-/./g')
+version=${version:-$(sed -n 's/^Version:[[:space:]]*//p' "$spec")}
+release=$(git -C "$root" rev-list --count HEAD)
+date=$(LC_ALL=C date -u +'%a %b %d %Y')
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+# Copr runs this script as root in its source-build chroot. The source archive
+# is made solely from files committed to Git, not from ignored build products.
+test "$(id -u)" -eq 0
+test "$(stat -c '%u' "$root")" -eq 0
+mkdir -p "$outdir" "$work/top"
+git -C "$root" archive --prefix="$name-$version/" -o "$work/top/$name-$version.tar" HEAD
+# Fixed timestamps and metadata make archives of a commit reproducible.
+touch -d '@0' "$work/top/$name-$version.tar"
+gzip -9n "$work/top/$name-$version.tar"
+cp "$spec" "$work/top/frostnova.spec"
+sed -i \
+    -e "s/^Release:.*/Release:        $release.%{?dist}/" \
+    -e "s/^%changelog/%changelog\n* $date Fedora Copr <build@copr.fedorainfracloud.org> - $version-$release\n- Build FrostNova commit $commit from SCM/" \
+    "$work/top/frostnova.spec"
+rpmbuild -bs \
+    -D "_topdir $work/top" \
+    -D "_srcrpmdir $outdir" \
+    -D "dist %{nil}" \
+    "$work/top/frostnova.spec"
