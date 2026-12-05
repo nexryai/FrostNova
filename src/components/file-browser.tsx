@@ -81,6 +81,35 @@ function dropPathAt(x: number, y: number) {
     return element?.dataset.dropPath ?? null;
 }
 
+/**
+ * WebKitGTK passes the drag image to GTK 3 in device pixels without their
+ * scale, so GTK shows it devicePixelRatio times too large. Drag a copy of
+ * the item shrunk by that factor so it appears at its real size.
+ */
+function setUnscaledDragImage(event: ReactDragEvent<HTMLElement>) {
+    const scale = window.devicePixelRatio;
+    if (!(scale > 1)) return;
+    const source = event.currentTarget;
+    const bounds = source.getBoundingClientRect();
+    const image = source.cloneNode(true) as HTMLElement;
+    // Keep the copy out of drop target and selection lookups.
+    for (const name of ["data-index", "data-entry-path", "data-drop-path", "title"]) image.removeAttribute(name);
+    Object.assign(image.style, {
+        position: "fixed",
+        top: "0",
+        left: "0",
+        width: `${bounds.width}px`,
+        height: `${bounds.height}px`,
+        zoom: String(1 / scale),
+        pointerEvents: "none",
+    });
+    image.setAttribute("aria-hidden", "true");
+    document.body.append(image);
+    event.dataTransfer.setDragImage(image, (event.clientX - bounds.left) / scale, (event.clientY - bounds.top) / scale);
+    // WebKit takes the snapshot after dragstart returns.
+    setTimeout(() => image.remove(), 0);
+}
+
 function operationPercent(progress: OperationProgress) {
     const [done, total] = progress.totalBytes > 0 ? [progress.doneBytes, progress.totalBytes] : [progress.doneItems, progress.totalItems];
     return total > 0 ? Math.min(100, (100 * done) / total) : 0;
@@ -795,7 +824,8 @@ function BrowserTab({
         };
     }, []);
 
-    const startDrag = (event: ReactDragEvent, entry: Entry) => {
+    const startDrag = (event: ReactDragEvent<HTMLElement>, entry: Entry) => {
+        setUnscaledDragImage(event);
         dragged.current = selection.has(entry.path) ? selectedEntries : [entry];
         if (!selection.has(entry.path)) setSelected(entry.path);
         // Terminals accepting plain text receive one shell argument per path.
