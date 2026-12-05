@@ -1,13 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
   <title>FrostNova</title>
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#1f2937"/>
-      <stop offset="1" stop-color="#0a0a0a"/>
-    </linearGradient>
-  </defs>
-  <rect x="32" y="32" width="448" height="448" rx="104" fill="url(#bg)"/>
-  <g stroke="#e0f2fe" stroke-width="28" stroke-linecap="round" fill="none" transform="translate(256 256)">
+  <rect x="32" y="32" width="448" height="448" rx="104" fill="#262626"/>
+  <g stroke="#2dd4bf" stroke-width="28" stroke-linecap="round" fill="none" transform="translate(256 256)">
     <g id="arm">
       <path d="M0 -150 V150"/>
       <path d="M-46 -112 L0 -70 L46 -112"/>
