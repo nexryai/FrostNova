@@ -171,6 +171,7 @@ export const api = {
     emptyTrash: (onProgress: (progress: Progress) => void) => invoke<string[]>("empty_trash", { progress: progressChannel(onProgress) }),
     applicationsFor: (path: string) => invoke<AppChoices>("applications_for", { path }),
     openWith: (id: string, path: string) => invoke<void>("open_with", { id, path }),
+    openTerminal: (path: string) => invoke<void>("open_terminal", { path }),
     readText: (path: string) => invoke<TextFile | null>("read_text", { path }),
     readPdf: (path: string) => invoke<ArrayBuffer>("read_pdf", { path }),
     writeText: (path: string, content: string, expected: number | null) => invoke<number | null>("write_text", { path, content, expected }),

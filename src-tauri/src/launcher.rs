@@ -3,8 +3,9 @@
 //! Processes inherit Landlock and seccomp restrictions, so an application
 //! started by FrostNova would have no network access. A helper forked before
 //! the restrictions apply starts applications instead. It accepts only
-//! absolute paths, desktop entry IDs it resolves itself, and requests to
-//! elevate the fixed storage helper for a filesystem UUID.
+//! absolute paths, desktop entry IDs it resolves itself, directories to open
+//! a terminal in, and requests to elevate the fixed storage helper for a
+//! filesystem UUID.
 
 use std::{
     ffi::{OsStr, OsString},
@@ -48,6 +49,11 @@ impl Launcher {
     /// Opens a file or folder with the desktop entry `id`.
     pub fn open_with(&self, id: &str, path: &Path) -> io::Result<()> {
         self.send(&[b"with", id.as_bytes(), path.as_os_str().as_bytes()])
+    }
+
+    /// Opens a terminal emulator in the directory `path`.
+    pub fn open_terminal(&self, path: &Path) -> io::Result<()> {
+        self.send(&[b"terminal", path.as_os_str().as_bytes()])
     }
 
     fn send(&self, fields: &[&[u8]]) -> io::Result<()> {
@@ -134,6 +140,16 @@ fn serve(input: UnixStream, mut agent: crate::polkit::Agent) {
                 };
                 if let (Ok(id), Ok(path)) = (String::from_utf8(id), String::from_utf8(path)) {
                     open_with(&id, &path);
+                }
+            }
+            b"terminal" => {
+                let Some(path) = field(&mut input) else { break };
+                let path = PathBuf::from(OsString::from_vec(path));
+                if path.is_absolute()
+                    && path.is_dir()
+                    && let Some(command) = crate::apps::terminal_in(&path)
+                {
+                    launch_in(&command, Some(&path));
                 }
             }
             b"storage" => {
@@ -257,7 +273,15 @@ fn open_with(id: &str, path: &str) {
 }
 
 fn launch(command: &[impl AsRef<OsStr>]) {
-    let Ok(mut child) = Command::new(&command[0])
+    launch_in(command, None);
+}
+
+fn launch_in(command: &[impl AsRef<OsStr>], directory: Option<&Path>) {
+    let mut builder = Command::new(&command[0]);
+    if let Some(directory) = directory {
+        builder.current_dir(directory);
+    }
+    let Ok(mut child) = builder
         .args(&command[1..])
         .stdin(Stdio::null())
         .stdout(Stdio::null())

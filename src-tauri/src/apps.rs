@@ -8,7 +8,9 @@ use crate::{blocking, launcher::Launcher};
 use serde::Serialize;
 use std::{
     collections::{HashMap, HashSet},
-    env, fs,
+    env,
+    ffi::OsString,
+    fs,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
 };
@@ -343,28 +345,104 @@ pub fn program_exists(program: &str) -> bool {
     })
 }
 
-/// The command prefix that runs a program in a terminal emulator.
-pub fn terminal() -> Option<Vec<String>> {
-    const TERMINALS: &[(&str, &[&str])] = &[
-        ("xdg-terminal-exec", &[]),
-        ("foot", &[]),
-        ("kitty", &[]),
-        ("ghostty", &["-e"]),
-        ("alacritty", &["-e"]),
-        ("wezterm", &["start", "--"]),
-        ("gnome-terminal", &["--"]),
-        ("konsole", &["-e"]),
-        ("xterm", &["-e"]),
-    ];
+struct Terminal {
+    program: &'static str,
+    /// Arguments placed before the command to run.
+    execute: &'static [&'static str],
+    /// Arguments that open a shell in a directory. The directory follows
+    /// the last one, joined to it when it ends with `=`. The terminal also
+    /// starts in the directory, which covers terminals without these.
+    directory: &'static [&'static str],
+}
+
+/// Terminal emulators in order of preference.
+const TERMINALS: &[Terminal] = &[
+    Terminal {
+        program: "xdg-terminal-exec",
+        execute: &[],
+        directory: &[],
+    },
+    Terminal {
+        program: "foot",
+        execute: &[],
+        directory: &["--working-directory="],
+    },
+    Terminal {
+        program: "kitty",
+        execute: &[],
+        directory: &["--directory="],
+    },
+    Terminal {
+        program: "ghostty",
+        execute: &["-e"],
+        directory: &["--working-directory="],
+    },
+    Terminal {
+        program: "alacritty",
+        execute: &["-e"],
+        directory: &["--working-directory="],
+    },
+    Terminal {
+        program: "wezterm",
+        execute: &["start", "--"],
+        directory: &["start", "--cwd="],
+    },
+    Terminal {
+        program: "gnome-terminal",
+        execute: &["--"],
+        directory: &["--working-directory="],
+    },
+    Terminal {
+        program: "konsole",
+        execute: &["-e"],
+        directory: &["--workdir"],
+    },
+    Terminal {
+        program: "xterm",
+        execute: &["-e"],
+        directory: &[],
+    },
+];
+
+fn installed_terminal() -> Option<&'static Terminal> {
     TERMINALS
         .iter()
-        .find(|(program, _)| program_exists(program))
-        .map(|(program, arguments)| {
-            std::iter::once(program)
-                .chain(arguments.iter())
-                .map(|value| (*value).to_owned())
-                .collect()
-        })
+        .find(|terminal| program_exists(terminal.program))
+}
+
+/// The command prefix that runs a program in a terminal emulator.
+pub fn terminal() -> Option<Vec<String>> {
+    let terminal = installed_terminal()?;
+    Some(
+        std::iter::once(&terminal.program)
+            .chain(terminal.execute.iter())
+            .map(|value| (*value).to_owned())
+            .collect(),
+    )
+}
+
+/// The command that opens a shell in `directory`. Start it in `directory`
+/// as well.
+pub fn terminal_in(directory: &Path) -> Option<Vec<OsString>> {
+    terminal_command(installed_terminal()?, directory)
+}
+
+fn terminal_command(terminal: &Terminal, directory: &Path) -> Option<Vec<OsString>> {
+    if !directory.is_absolute() {
+        return None;
+    }
+    let mut command = vec![OsString::from(terminal.program)];
+    if let Some((last, leading)) = terminal.directory.split_last() {
+        command.extend(leading.iter().map(OsString::from));
+        if last.ends_with('=') {
+            let mut joined = OsString::from(last);
+            joined.push(directory);
+            command.push(joined);
+        } else {
+            command.extend([OsString::from(last), directory.as_os_str().to_owned()]);
+        }
+    }
+    Some(command)
 }
 
 /// The full command line for opening `target`, including a terminal.
@@ -542,9 +620,56 @@ pub async fn open_with(
         .map_err(|error| format!("Could not open the file: {error}"))
 }
 
+/// Opens a terminal in the directory `path` through the launcher helper.
+#[tauri::command]
+pub async fn open_terminal(
+    launcher: tauri::State<'_, Launcher>,
+    path: String,
+) -> Result<(), String> {
+    let checked = path.clone();
+    blocking(move || {
+        let directory = Path::new(&checked);
+        if !directory.is_absolute() || !directory.is_dir() {
+            return Err("This folder is unavailable".to_owned());
+        }
+        installed_terminal()
+            .map(|_| ())
+            .ok_or_else(|| "No terminal emulator was found".to_owned())
+    })
+    .await?;
+    launcher
+        .open_terminal(Path::new(&path))
+        .map_err(|error| format!("Could not open a terminal: {error}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opens_terminals_in_a_directory() {
+        let command = |program: &str, directory: &str| {
+            let terminal = TERMINALS
+                .iter()
+                .find(|terminal| terminal.program == program)
+                .unwrap();
+            terminal_command(terminal, Path::new(directory))
+        };
+        assert_eq!(
+            command("foot", "/tmp/a b").unwrap(),
+            ["foot", "--working-directory=/tmp/a b"]
+        );
+        assert_eq!(
+            command("wezterm", "/tmp").unwrap(),
+            ["wezterm", "start", "--cwd=/tmp"]
+        );
+        assert_eq!(
+            command("konsole", "/tmp").unwrap(),
+            ["konsole", "--workdir", "/tmp"]
+        );
+        assert_eq!(command("xterm", "/tmp").unwrap(), ["xterm"]);
+        assert_eq!(command("foot", "relative"), None);
+    }
 
     const EDITOR: &str = r#"[Desktop Entry]
 Type=Application

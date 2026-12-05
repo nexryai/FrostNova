@@ -123,6 +123,7 @@ fn main() -> ExitCode {
             files::open_external,
             apps::applications_for,
             apps::open_with,
+            apps::open_terminal,
             text::read_text,
             pdf::read_pdf,
             text::write_text,

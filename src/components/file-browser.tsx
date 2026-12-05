@@ -26,6 +26,7 @@ import {
     IconSettings,
     IconSnowflake,
     IconStar,
+    IconTerminal2,
     IconTrash,
     IconTrashX,
     IconX,
@@ -1012,10 +1013,16 @@ function BrowserTab({
                     Empty Trash
                 </ContextMenuItem>
             ) : (
-                <ContextMenuItem onClick={() => toggleFavorite(path)}>
-                    <IconStar />
-                    {settings.favorites.includes(path) ? "Remove from Favorites" : "Add to Favorites"}
-                </ContextMenuItem>
+                <>
+                    <ContextMenuItem onClick={() => api.openTerminal(path).catch((error) => toast.error(errorMessage(error)))}>
+                        <IconTerminal2 />
+                        Open in Terminal
+                    </ContextMenuItem>
+                    <ContextMenuItem onClick={() => toggleFavorite(path)}>
+                        <IconStar />
+                        {settings.favorites.includes(path) ? "Remove from Favorites" : "Add to Favorites"}
+                    </ContextMenuItem>
+                </>
             )}
         </>
     );
