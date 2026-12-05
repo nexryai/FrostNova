@@ -10,11 +10,12 @@ use std::{
 };
 
 /// Copies or moves `source` into `directory` without replacing existing files.
+/// Progress reports processed bytes, completed items, and bytes actually copied.
 pub fn transfer(
     source: &Path,
     directory: &Path,
     cut: bool,
-    progress: &mut dyn FnMut(u64, u64),
+    progress: &mut dyn FnMut(u64, u64, u64),
 ) -> io::Result<()> {
     let name = source
         .file_name()
@@ -36,7 +37,7 @@ pub fn transfer(
     match renameat_with(CWD, source, CWD, &target, RenameFlags::NOREPLACE) {
         Ok(()) => {
             let (bytes, items) = measure(&target);
-            progress(bytes, items);
+            progress(bytes, items, 0);
             Ok(())
         }
         Err(Errno::XDEV) => {
@@ -111,7 +112,11 @@ pub fn remove_tree(path: &Path, progress: &mut dyn FnMut(u64, u64)) -> io::Resul
     Ok(())
 }
 
-fn copy_tree(source: &Path, target: &Path, progress: &mut dyn FnMut(u64, u64)) -> io::Result<()> {
+fn copy_tree(
+    source: &Path,
+    target: &Path,
+    progress: &mut dyn FnMut(u64, u64, u64),
+) -> io::Result<()> {
     let metadata = fs::symlink_metadata(source)?;
     let kind = metadata.file_type();
     if kind.is_dir() {
@@ -120,11 +125,11 @@ fn copy_tree(source: &Path, target: &Path, progress: &mut dyn FnMut(u64, u64)) -
             let child = child?;
             copy_tree(&child.path(), &target.join(child.file_name()), progress)?;
         }
-        progress(0, 1);
+        progress(0, 1, 0);
         fs::set_permissions(target, metadata.permissions())
     } else if kind.is_symlink() {
         symlink(fs::read_link(source)?, target)?;
-        progress(0, 1);
+        progress(0, 1, 0);
         Ok(())
     } else if kind.is_file() {
         let mut input = OpenOptions::new()
@@ -146,9 +151,9 @@ fn copy_tree(source: &Path, target: &Path, progress: &mut dyn FnMut(u64, u64)) -
                 break;
             }
             output.write_all(&buffer[..length])?;
-            progress(length as u64, 0);
+            progress(length as u64, 0, length as u64);
         }
-        progress(0, 1);
+        progress(0, 1, 0);
         sync_times(&output, &metadata)
     } else {
         Err(io::Error::other("Special files cannot be copied"))
@@ -180,7 +185,12 @@ mod tests {
         fs::write(source.join("nested/file.txt"), b"hello").unwrap();
         symlink("nested/file.txt", source.join("link")).unwrap();
 
-        transfer(&source, &target, false, &mut |_, _| {}).unwrap();
+        let mut copied = 0;
+        transfer(&source, &target, false, &mut |_, _, bytes| {
+            copied += bytes;
+        })
+        .unwrap();
+        assert_eq!(copied, 5);
         assert_eq!(
             fs::read(target.join("source/nested/file.txt")).unwrap(),
             b"hello"
@@ -190,13 +200,16 @@ mod tests {
                 .unwrap()
                 .is_symlink()
         );
-        assert!(transfer(&source, &target, false, &mut |_, _| {}).is_err());
-        assert!(transfer(&source, &target, true, &mut |_, _| {}).is_err());
+        assert!(transfer(&source, &target, false, &mut |_, _, _| {}).is_err());
+        assert!(transfer(&source, &target, true, &mut |_, _, _| {}).is_err());
         assert!(source.exists());
-        assert!(transfer(&source, &source.join("nested"), true, &mut |_, _| {}).is_err());
+        assert!(transfer(&source, &source.join("nested"), true, &mut |_, _, _| {}).is_err());
 
         fs::remove_dir_all(target.join("source")).unwrap();
-        transfer(&source, &target, true, &mut |_, _| {}).unwrap();
+        transfer(&source, &target, true, &mut |bytes, items, copied| {
+            assert_eq!((bytes, items, copied), (5, 4, 0));
+        })
+        .unwrap();
         assert!(!source.exists());
         assert!(target.join("source/nested/file.txt").is_file());
         assert_eq!(measure(&target.join("source")), (5, 4));

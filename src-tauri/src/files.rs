@@ -444,7 +444,9 @@ pub async fn delete_entries(
                 Err("This item cannot be deleted".to_owned())
             } else if !permanently {
                 let result = trash::delete(path).map_err(|error| error.to_string());
-                reporter.advance(0, 1);
+                if result.is_ok() {
+                    reporter.advance(0, 1);
+                }
                 result
             } else {
                 let result = crate::transfer::remove_tree(path, &mut |bytes, items| {
@@ -516,11 +518,14 @@ pub async fn transfer_entries(
                 .to_string_lossy()
                 .into_owned();
             reporter.current(&name);
-            if let Err(error) =
-                crate::transfer::transfer(source, &directory, cut, &mut |bytes, items| {
-                    reporter.advance(bytes, items);
-                })
-            {
+            if let Err(error) = crate::transfer::transfer(
+                source,
+                &directory,
+                cut,
+                &mut |bytes, items, copied_bytes| {
+                    reporter.advance_transfer(bytes, items, copied_bytes);
+                },
+            ) {
                 failures.push(format!("{name}: {error}"));
             }
         }

@@ -36,6 +36,8 @@ export interface Progress {
     doneItems: number;
     totalItems: number;
     current: string;
+    copiedBytesPerSecond: number | null;
+    itemsPerSecond: number;
 }
 
 function progressChannel(onProgress: (progress: Progress) => void) {

@@ -121,6 +121,12 @@ function operationStatus(progress: OperationProgress) {
     return `${formatSize(progress.doneBytes)} / ${formatSize(progress.totalBytes)} · ${items} · ${Math.floor(operationPercent(progress))}%`;
 }
 
+function operationSpeed(progress: OperationProgress) {
+    if (progress.copiedBytesPerSecond !== null) return `${formatSize(Math.round(progress.copiedBytesPerSecond))}/s`;
+    const rate = progress.itemsPerSecond;
+    return rate > 0 ? `${rate.toFixed(rate < 10 ? 1 : 0)} items/s` : null;
+}
+
 function IconButton({ label, onClick, disabled, pressed, children }: { label: string; onClick: () => void; disabled?: boolean; pressed?: boolean; children: ReactNode }) {
     return (
         <Tooltip>
@@ -1451,6 +1457,8 @@ function BrowserTab({
 
     const disk = listing?.disk;
     const diskStatus = disk ? `${formatSize(disk.used)} / ${formatSize(disk.total)} (${(100 * (disk.used / disk.total)).toFixed(1)}%)` : "Unavailable";
+    const speed = progress && operationSpeed(progress);
+    const status = progress && operationStatus(progress);
 
     return (
         <div
@@ -1476,8 +1484,15 @@ function BrowserTab({
                             <span className="shrink-0">{busy}</span>
                             {progress && (
                                 <>
-                                    <Progress aria-label={busy} value={operationPercent(progress)} className="w-32 shrink-0" />
-                                    <span className="shrink-0 tabular-nums">{operationStatus(progress)}</span>
+                                    <Progress aria-label={busy} value={operationPercent(progress)} className="w-32 min-w-8" />
+                                    {speed && (
+                                        <span className="shrink-0 whitespace-nowrap tabular-nums" title="Average operation speed">
+                                            {speed}
+                                        </span>
+                                    )}
+                                    <span className="min-w-0 truncate tabular-nums" title={status ?? undefined}>
+                                        {status}
+                                    </span>
                                     {progress.current && <span className="min-w-0 truncate">{progress.current}</span>}
                                 </>
                             )}
@@ -1495,7 +1510,7 @@ function BrowserTab({
                             )}
                         </>
                     )}
-                    <span className="ml-auto shrink-0 whitespace-nowrap tabular-nums" title="Disk space: used / total (usage)">
+                    <span className={cn("ml-auto whitespace-nowrap tabular-nums", busy && progress ? "min-w-0 truncate" : "shrink-0")} title={`Disk space: ${diskStatus}`}>
                         Disk: {diskStatus}
                     </span>
                 </footer>
