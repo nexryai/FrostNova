@@ -1,5 +1,5 @@
 Name:           frostnova
-Version:        0.1.0
+Version:        0.1.1
 Release:        1%{?dist}
 Summary:        File manager with photo and media viewers for Wayland desktops
 License:        MIT
