@@ -85,7 +85,7 @@ export default function PhotoViewer({ entry, position, count, onClose, onStep, o
                 <HeaderButton label="Next photo" disabled={position >= count - 1} onClick={() => onStep(1)}>
                     <IconChevronRight />
                 </HeaderButton>
-                <HeaderButton label="Move to Trash" onClick={onTrash}>
+                <HeaderButton label="Move to Trash" disabled={!entry.canTrash} onClick={onTrash}>
                     <IconTrash />
                 </HeaderButton>
             </header>

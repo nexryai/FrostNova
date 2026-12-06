@@ -7,6 +7,7 @@ export interface Entry {
     path: string;
     directory: boolean;
     symlink: boolean;
+    canTrash: boolean;
     kind: Kind | null;
     mime: string;
     size: number;

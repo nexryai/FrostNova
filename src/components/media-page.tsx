@@ -103,7 +103,7 @@ export default function MediaPage({ entry, tracks, onSelect, onClose, onTrash, o
                     </button>
                 )}
                 <div className="flex items-center overflow-hidden rounded-full border border-white/10 bg-black/20 text-white">
-                    <button type="button" title="Move to Trash" onClick={onTrash} className="flex cursor-pointer items-center gap-2 px-6 py-3 transition-colors hover:bg-white/20">
+                    <button type="button" title="Move to Trash" disabled={!entry.canTrash} onClick={onTrash} className="flex cursor-pointer items-center gap-2 px-6 py-3 transition-colors enabled:hover:bg-white/20 disabled:cursor-default disabled:opacity-50">
                         <IconTrashX size={20} />
                     </button>
                 </div>

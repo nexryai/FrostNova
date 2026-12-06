@@ -308,6 +308,7 @@ function BrowserTab({
     const groups = useMemo(() => (showDownloadGroups ? downloadGroups(filtered) : null), [filtered, showDownloadGroups]);
     const visible = filtered;
     const selectedEntries = visible.filter((entry) => selection.has(entry.path));
+    const canTrashSelection = selectedEntries.length > 0 && selectedEntries.every((entry) => entry.canTrash);
     const selectedEntry = selectedEntries.length === 1 ? selectedEntries[0] : null;
     const selectItem = (path: string, ctrl: boolean, shift: boolean) => {
         const from = visible.findIndex((entry) => entry.path === anchor.current);
@@ -518,8 +519,14 @@ function BrowserTab({
         reloadForHidden();
     }, [settings.showHidden]);
 
+    const trashUnavailable = () => toast.error("The Trash is unavailable for these items", { description: "Only items on the same filesystem as the Trash can be moved there." });
+
     const remove = async (targets: Entry[], permanently: boolean) => {
         if (busy || targets.length === 0) return;
+        if (!permanently && targets.some((entry) => !entry.canTrash)) {
+            trashUnavailable();
+            return;
+        }
         setBusy(permanently ? "Deleting…" : "Moving to Trash…");
         let failures: string[] = [];
         try {
@@ -723,7 +730,9 @@ function BrowserTab({
                 );
             }
         } else if (key === "Delete" && selectedEntries.length) {
-            (event.shiftKey || inTrash ? setDeleteTarget : setTrashTarget)(selectedEntries);
+            if (event.shiftKey || inTrash) setDeleteTarget(selectedEntries);
+            else if (canTrashSelection) setTrashTarget(selectedEntries);
+            else trashUnavailable();
         } else if (key === "Enter" && selectedEntry) {
             activate(selectedEntry);
         } else if (key === "Backspace") {
@@ -781,7 +790,8 @@ function BrowserTab({
             if (internal && target === TRASH) void remove(dragged.current, false);
             else if (target && target !== TRASH) void transfer(payload.paths, target, internal && !copyDrop.current, true);
         } else {
-            setDropTarget(target);
+            const canDropInTrash = dragged.current.length > 0 && dragged.current.every((entry) => entry.canTrash);
+            setDropTarget(target === TRASH && !canDropInTrash ? null : target);
         }
     });
 
@@ -1112,7 +1122,7 @@ function BrowserTab({
                         <ContextMenuShortcut>F2</ContextMenuShortcut>
                     </ContextMenuItem>
                     <ContextMenuSeparator />
-                    <ContextMenuItem variant="destructive" onClick={() => setTrashTarget(selectedEntries)}>
+                    <ContextMenuItem variant="destructive" disabled={!canTrashSelection} onClick={() => setTrashTarget(selectedEntries)}>
                         <IconTrash />
                         Move to Trash
                         <ContextMenuShortcut>Del</ContextMenuShortcut>
@@ -1300,7 +1310,7 @@ function BrowserTab({
                             <IconInfoCircle />
                             Properties
                         </DropdownMenuItem>
-                        <DropdownMenuItem variant="destructive" disabled={!selectedEntries.length || inTrash} onClick={() => setTrashTarget(selectedEntries)}>
+                        <DropdownMenuItem variant="destructive" disabled={!canTrashSelection} onClick={() => setTrashTarget(selectedEntries)}>
                             <IconTrash />
                             Move Selected to Trash
                             <DropdownMenuShortcut>Del</DropdownMenuShortcut>

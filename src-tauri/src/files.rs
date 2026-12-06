@@ -5,6 +5,7 @@ use crate::{
 use serde::Serialize;
 use std::{
     fs,
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     time::UNIX_EPOCH,
 };
@@ -134,6 +135,7 @@ pub struct Entry {
     path: String,
     directory: bool,
     symlink: bool,
+    can_trash: bool,
     kind: Option<Kind>,
     mime: String,
     size: u64,
@@ -184,7 +186,13 @@ fn timestamp(time: std::io::Result<std::time::SystemTime>) -> Option<u64> {
         .map(|time| time.as_millis() as u64)
 }
 
-fn entry(path: PathBuf, name: String, places: &[Place], resolved_parent: Option<&Path>) -> Entry {
+fn entry(
+    path: PathBuf,
+    name: String,
+    places: &[Place],
+    resolved_parent: Option<&Path>,
+    trash_device: Option<u64>,
+) -> Entry {
     let link = fs::symlink_metadata(&path);
     let metadata = fs::metadata(&path).or(link.as_ref().map(Clone::clone).map_err(|_| ()));
     let directory = metadata.as_ref().is_ok_and(fs::Metadata::is_dir);
@@ -219,6 +227,9 @@ fn entry(path: PathBuf, name: String, places: &[Place], resolved_parent: Option<
     };
     Entry {
         kind: (!directory).then(|| kind(&path)).flatten(),
+        can_trash: link
+            .as_ref()
+            .is_ok_and(|metadata| Some(metadata.dev()) == trash_device),
         symlink: link.is_ok_and(|link| link.is_symlink()),
         size: metadata.as_ref().map_or(0, fs::Metadata::len),
         modified,
@@ -245,7 +256,7 @@ fn trash_listing(hidden: bool) -> Listing {
             if !hidden && name.starts_with('.') {
                 return None;
             }
-            let mut entry = entry(file, name, &[], None);
+            let mut entry = entry(file, name, &[], None, None);
             entry.added = u64::try_from(item.time_deleted)
                 .ok()
                 .map(|seconds| seconds.saturating_mul(1000));
@@ -254,11 +265,7 @@ fn trash_listing(hidden: bool) -> Listing {
         })
         .collect();
     entries.sort_by(|a, b| b.added.cmp(&a.added).then_with(|| a.name.cmp(&b.name)));
-    // The Trash directory is created on first use; its filesystem is the data directory's.
-    let files = dirs::data_dir().map(|data| {
-        let files = data.join("Trash/files");
-        if files.is_dir() { files } else { data }
-    });
+    let files = crate::trash_bin::files_location().ok();
     Listing {
         path: crate::trash_bin::TRASH.to_owned(),
         parent: None,
@@ -280,6 +287,10 @@ pub async fn list_directory(path: String, hidden: bool) -> Result<Listing, Strin
         let children = fs::read_dir(&directory).map_err(|error| error.to_string())?;
         let special_places = places();
         let resolved_parent = directory.canonicalize().ok();
+        let trash_device = crate::trash_bin::files_location()
+            .and_then(fs::metadata)
+            .ok()
+            .map(|metadata| metadata.dev());
         let downloads = special_places.iter().any(|place| {
             let special = Path::new(&place.path);
             place.icon == "downloads"
@@ -305,6 +316,7 @@ pub async fn list_directory(path: String, hidden: bool) -> Result<Listing, Strin
                         name,
                         &special_places,
                         resolved_parent.as_deref(),
+                        trash_device,
                     )
                 })
             })
@@ -443,7 +455,13 @@ pub async fn delete_entries(
             let result = if !deletable(path, &home) {
                 Err("This item cannot be deleted".to_owned())
             } else if !permanently {
-                let result = trash::delete(path).map_err(|error| error.to_string());
+                let result = crate::trash_bin::move_to_trash(path).map_err(|error| {
+                    if error.kind() == std::io::ErrorKind::CrossesDevices {
+                        "This item is on a different filesystem from the Trash".to_owned()
+                    } else {
+                        error.to_string()
+                    }
+                });
                 if result.is_ok() {
                     reporter.advance(0, 1);
                 }
